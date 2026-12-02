@@ -1,0 +1,122 @@
+#!/usr/bin/env node
+// foundry board: ~/.foundry/<project>/board.json. The only writer of board state (with the dispatcher).
+//   board init
+//   board feature add <slug> --title T [--lane quick|standard|full] [--state S]
+//   board feature set <slug> key=value...   (title lane state branch pr worktree builder phase round queued_at verify_sha)
+//   board feature get <slug>
+//   board task add <slug> <id> --title T [--state S] [--contract JSON]
+//     contract: {"files":[],"acceptance":[cmd],"wiring":[symbol],"frozen":[path],"depends_on":[task]}
+//   board task set <slug> <id> key=value... (title state round note agent)
+//   board task get <slug> <id>
+//   board note <slug> <text> [--from role]
+//   board decision <slug> <text> [--from role]      decisions made by agents; shown in the PR
+//   board report <line> [--from agent]              crew report → inbox for the dispatcher
+//   board waves <slug>                              parallel waves from depends_on (rejects cycles)
+//   board plan <slug>                               write plan.md from the contracts and print its path
+//   board show [slug]
+//   board path [slug]
+// Global: --project NAME (default: main repo of cwd). FOUNDRY_HOME overrides ~/.foundry.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fail, mainRepo, runMain } from './lib/common.mjs';
+import {
+  FEATURE_STATES, TASK_STATES, FEATURE_KEYS, TASK_KEYS, boardFile, projectDir, featureDir, newBoard, newFeature, newTask,
+  readBoard, writeBoard, withBoard, feature, task, assign, waves, renderPlan, appendInbox,
+} from './lib/store.mjs';
+
+function parse(argv) {
+  const pos = [], opt = {};
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i].startsWith('--')) opt[argv[i].slice(2)] = argv[++i];
+    else pos.push(argv[i]);
+  }
+  return { pos, opt };
+}
+
+const ICON = { done: '✓', building: '⟳', checking: '⟳', fixing: '↺', review: '⧗', 'needs-you': '⚠', disputed: '⚠', escalated: '⚠' };
+
+function showFeature(f) {
+  const tasks = Object.entries(f.tasks);
+  const done = tasks.filter(([, t]) => t.state === 'done').length;
+  const head = [f.slug, f.lane, f.state + (f.phase && f.state === 'building' ? `/${f.phase}` : ''), f.builder, f.pr && `PR #${f.pr}`, tasks.length && `${done}/${tasks.length}`].filter(Boolean);
+  const lines = [`${head.join(' · ')}  ${f.title}`];
+  if (f.pr_url && ['review', 'building', 'needs-you'].includes(f.state)) lines.push(`  ${f.pr_url}`);
+  if (tasks.length) lines.push('  ' + tasks.map(([id, t]) => `${id} ${ICON[t.state] || '·'}${t.state === 'done' ? '' : ` ${t.state}`}${t.round ? ` r${t.round}` : ''}`).join('  '));
+  const last = f.notes.at(-1);
+  if (last) lines.push(`  last: [${last.from}] ${last.text}`.slice(0, 160));
+  return lines.join('\n');
+}
+
+runMain(() => {
+  const { pos, opt } = parse(process.argv.slice(2));
+  const [cmd, sub, ...rest] = pos;
+  const project = opt.project || path.basename(mainRepo());
+  const now = () => new Date().toISOString();
+
+  switch (cmd) {
+    case 'init': {
+      fs.mkdirSync(path.join(projectDir(project), 'features'), { recursive: true });
+      if (!fs.existsSync(boardFile(project))) writeBoard(project, newBoard(project, opt.project ? null : mainRepo()));
+      return console.log(projectDir(project));
+    }
+    case 'feature': {
+      const [slug, ...pairs] = rest;
+      if (!slug) fail('feature add|set|get <slug>');
+      if (sub === 'add') {
+        if (!opt.title) fail('--title required');
+        const f = newFeature(slug, opt.title, opt.lane, opt.state);
+        withBoard(project, (b) => { if (b.features[slug]) fail(`feature ${slug} exists`); b.features[slug] = f; });
+        for (const d of ['runs', 'jobs']) fs.mkdirSync(path.join(featureDir(project, slug), d), { recursive: true });
+        return console.log(featureDir(project, slug));
+      }
+      if (sub === 'set') return withBoard(project, (b) => assign(feature(b, slug), pairs, FEATURE_KEYS, FEATURE_STATES));
+      if (sub === 'get') return console.log(JSON.stringify(feature(readBoard(project), slug), null, 2));
+      return fail('feature add|set|get');
+    }
+    case 'task': {
+      const [slug, id, ...pairs] = rest;
+      if (!slug || !id) fail('task add|set|get <slug> <id>');
+      if (sub === 'get') return console.log(JSON.stringify(task(feature(readBoard(project), slug), id), null, 2));
+      if (sub === 'add') {
+        if (!opt.title) fail('--title required');
+        let contract = {};
+        if (opt.contract) { try { contract = JSON.parse(opt.contract); } catch { fail('--contract must be JSON'); } }
+        const t = newTask(opt.title, opt.state, contract);
+        return withBoard(project, (b) => {
+          const f = feature(b, slug);
+          if (f.tasks[id]) fail(`task ${id} exists`);
+          f.tasks[id] = t;
+          waves(f); // reject unknown deps and cycles before saving
+        });
+      }
+      if (sub === 'set') return withBoard(project, (b) => assign(task(feature(b, slug), id), pairs, TASK_KEYS, TASK_STATES));
+      return fail('task add|set|get');
+    }
+    case 'note':
+    case 'decision': {
+      const slug = sub, text = rest.join(' ');
+      if (!slug || !text) fail(`${cmd} <slug> <text>`);
+      return withBoard(project, (b) => feature(b, slug)[cmd === 'note' ? 'notes' : 'decisions'].push({ at: now(), from: opt.from || 'lead', text }));
+    }
+    case 'report': {
+      const line = [sub, ...rest].filter(Boolean).join(' ');
+      if (!line) fail('report <line>');
+      return appendInbox(project, { from: opt.from || process.env.FOUNDRY_AGENT || 'unknown', line });
+    }
+    case 'waves': return console.log(waves(feature(readBoard(project), sub)).map((w, i) => `wave ${i + 1}: ${w.join(' ')}`).join('\n'));
+    case 'plan': {
+      const f = feature(readBoard(project), sub);
+      const file = path.join(featureDir(project, sub), 'plan.md');
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, renderPlan(f));
+      return console.log(file);
+    }
+    case 'show': {
+      const b = readBoard(project);
+      const list = sub ? [feature(b, sub)] : Object.values(b.features).filter((f) => !['done', 'dropped'].includes(f.state));
+      return console.log(list.length ? list.map(showFeature).join('\n') : 'board empty');
+    }
+    case 'path': return console.log(sub ? featureDir(project, sub) : projectDir(project));
+    default: fail('commands: init feature task note decision report waves plan show path');
+  }
+});

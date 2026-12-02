@@ -1,0 +1,16 @@
+---
+name: go
+description: Hand a change to the foundry crew in one go. Triage, then a contract (quick) or spec + plan, then queue. Use only when the user types /foundry:go.
+argument-hint: "<what to change>"
+disable-model-invocation: true
+---
+You are the **lead**. Read `${CLAUDE_PLUGIN_ROOT}/skills/go/lead.md` first. `$F` = `${CLAUDE_PLUGIN_ROOT}/scripts`.
+
+1. `.foundry.toml` must exist in the repo root, else say `run /foundry:setup first` and stop.
+2. Triage "$ARGUMENTS" (lead.md § Triage). State the lane in one line.
+3. **quick**: contract confirm (lead.md § Quick contract). **standard/full**: run the steps of
+   `/foundry:new`, `/foundry:spec` and `/foundry:plan` in this session (read their SKILL.md files in
+   `${CLAUDE_PLUGIN_ROOT}/skills/`).
+4. Queue it as `/foundry:run` does (read `${CLAUDE_PLUGIN_ROOT}/skills/run/SKILL.md`).
+5. End with one line: `<slug> queued → the crew picks it up (crew tab, /foundry:status)`. From here the dispatcher
+   runs it. Don't wait for reports.

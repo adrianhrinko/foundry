@@ -1,0 +1,10 @@
+#!/bin/sh
+# gh for the foundry crew: acts as the crew's GitHub App when one is set up, else as you.
+# Put first on PATH only for crew agents and the dispatcher (scripts/lib/agents.mjs does that).
+self_dir=$(cd "$(dirname "$0")" && pwd)
+real=$(PATH=$(printf %s "$PATH" | tr ':' '\n' | grep -vx "$self_dir" | paste -sd: -) command -v gh)
+[ -n "$real" ] || { echo "gh not found" >&2; exit 127; }
+if [ -f "${FOUNDRY_HOME:-$HOME/.foundry}/github-app/app.json" ] && [ -z "$FOUNDRY_GH_AS_ME" ]; then
+  tok=$("$self_dir/../scripts/github-app" token 2>/dev/null) && [ -n "$tok" ] && export GH_TOKEN="$tok"
+fi
+exec "$real" "$@"

@@ -1,0 +1,38 @@
+#!/usr/bin/env node
+// Runs [app].run interactively in the visible "app · <slug>" tab (started by `try`). Holds the machine-wide
+// lock while the app runs, so verify's locked checks and other projects' apps wait instead of colliding.
+//   app-run <slug|main> <cwd>
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fail, mainRepo, loadConfig, runMain } from './lib/common.mjs';
+import { projectDir } from './lib/store.mjs';
+import { tryLock, unlock, holder } from './lib/lock.mjs';
+
+runMain(() => {
+  const [slug, cwd] = process.argv.slice(2);
+  if (!slug || !cwd) fail('usage: app-run <slug|main> <cwd>');
+  const repo = mainRepo(cwd);
+  const project = path.basename(repo);
+  const cfg = loadConfig(repo);
+  if (!cfg.app?.run) fail('no [app] run in .foundry.toml');
+  const lock = cfg.lock.name || `app-${project}`;
+  if (!tryLock(lock, { project, what: `app ${slug}` })) {
+    const h = holder(lock);
+    fail(`lock "${lock}" is held by ${h?.project} (${h?.what}); stop that first`);
+  }
+  const state = path.join(projectDir(project), 'app.json');
+  fs.writeFileSync(state, JSON.stringify({ slug, cwd, terminal: process.env.HC_TERMINAL_ID || null, pid: process.pid, lock, since: new Date().toISOString() }));
+  const done = () => { unlock(lock); try { if (JSON.parse(fs.readFileSync(state, 'utf8')).pid === process.pid) fs.rmSync(state); } catch {} };
+
+  console.log(`\x1b[2mfoundry · ${project} · ${slug} · ${cwd}\n$ ${cfg.app.run}\x1b[0m\n`);
+  process.on('SIGINT', () => {}); // Ctrl+C is for the app; we stay to clean up
+  process.on('SIGTERM', () => { child.kill('SIGTERM'); });
+  process.on('SIGHUP', () => { child.kill('SIGHUP'); });
+  const child = spawn(cfg.app.run, { cwd, shell: true, stdio: 'inherit' });
+  child.on('exit', (code, signal) => {
+    done();
+    console.log(`\n\x1b[2mapp stopped (${signal || `exit ${code}`}). Lock released.\x1b[0m`);
+    process.exit(0);
+  });
+});

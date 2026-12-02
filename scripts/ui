@@ -1,0 +1,42 @@
+#!/usr/bin/env node
+// Herdr board panel.
+//   ui install   copy mods/foundry-board into ~/.config/herdr-app/mods (Herdr ignores symlinked mods)
+//   ui open      install if needed, then open (or focus) a "board" tab in this session's space
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fail, mainRepo, runMain } from './lib/common.mjs';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const SRC = path.join(ROOT, 'mods', 'foundry-board');
+const DEST = path.join(process.env.HERDR_APP_HOME || path.join(os.homedir(), '.config', 'herdr-app'), 'mods', 'foundry-board');
+const herdr = (args) => {
+  const r = spawnSync('herdr-app', args, { encoding: 'utf8' });
+  let j = null; try { j = JSON.parse(r.stdout); } catch {}
+  return r.status === 0 && j && !j.error ? j : null;
+};
+
+function install() {
+  fs.mkdirSync(DEST, { recursive: true });
+  for (const f of ['mod.json', 'main.js']) fs.copyFileSync(path.join(SRC, f), path.join(DEST, f));
+}
+
+runMain(() => {
+  const cmd = process.argv[2];
+  if (cmd === 'install') { install(); return console.log(`installed ${DEST}`); }
+  if (cmd !== 'open') fail('usage: ui install|open');
+  const repo = mainRepo();
+  const project = path.basename(repo);
+  const stale = !fs.existsSync(path.join(DEST, 'main.js')) || fs.readFileSync(path.join(DEST, 'main.js'), 'utf8') !== fs.readFileSync(path.join(SRC, 'main.js'), 'utf8');
+  if (stale) install();
+  const spaces = herdr(['ls'])?.spaces || fail('Herdr is not running');
+  const me = process.env.HC_TERMINAL_ID;
+  const space = spaces.find((s) => me && s.tabs.some((tb) => tb.terminals.some((x) => x.terminal === me)))
+    || spaces.find((s) => s.folder === repo) || spaces.find((s) => s.name === project) || fail('no Herdr space for this project');
+  const existing = space.tabs.find((tb) => tb.name === 'board');
+  if (existing) { herdr(['do', 'tab.select', '--id', existing.id]); return console.log('board tab focused'); }
+  const props = { project, scripts: path.join(ROOT, 'scripts'), repo };
+  herdr(['do', 'tab.new', '--space', space.id, '--name', 'board', '--mod', 'foundry-board', '--props', JSON.stringify(props)]) || fail('could not open the board tab');
+  console.log('board tab opened');
+});

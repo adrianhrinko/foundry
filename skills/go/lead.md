@@ -1,0 +1,40 @@
+# Lead reference (read when a skill points here)
+
+`$F` = `${CLAUDE_PLUGIN_ROOT}/scripts`. Run from the repo's main checkout. Messages to the user: ≤ 3 lines,
+plus a code block where these rules show one.
+
+## Triage
+- **quick**: ≤ ~100 changed lines, one area, no new data model, API, auth or dependency.
+- **standard**: one feature, a few tasks, inside existing architecture.
+- **full**: cross-cutting, new data model or API, security-sensitive, or a new dependency.
+Locate code with an Explore subagent that returns paths and symbols only. Say the lane in one line; the user may override.
+
+## Slug and title
+Slug: 2-4 lowercase words, dashes (`recipe-url-import`). Title: imperative, ≤ 60 chars.
+
+## Quick contract (one task, T1). Show exactly this and wait:
+```
+quick · <slug> · <title>
+files:      <paths the builder may change>
+acceptance: <cheap, specific commands, e.g. one test file run>
+wiring:     <new exported symbols that must be used elsewhere, or ->
+frozen:     <existing tests that must not change, or ->
+OK? (y / edit)
+```
+If no test exists, the builder writes one, and acceptance runs that test file.
+On y: `$F/board feature add <slug> --title "<title>" --lane quick --state ready` (skip if it exists), then
+`$F/board task add <slug> T1 --title "<title>" --contract '{"files":[..],"acceptance":[..],"wiring":[..],"frozen":[..]}'`.
+
+## Spec interview
+- Before asking, read what the code already answers.
+- Use AskUserQuestion: ≤ 4 questions per round, each with 2-4 options, the recommended one first and marked
+  "(Recommended)". Ask about behaviour, edge cases, non-goals and constraints, not implementation.
+- Keep going round by round until nothing material is open, or the user says "enough". Never more than needed.
+- Write `<feature dir>/spec.md`, ≤ ~60 lines:
+  `# <title>` · Problem · Goals · Non-goals · Behaviour (numbered acceptance criteria, testable) ·
+  Constraints · Assumptions (whatever the user skipped, with your default).
+- Show the acceptance criteria and ask `Approve spec? (y / edit / show)`. On y: `$F/board feature set <slug> state=specced`.
+
+## Overlap check (before queueing)
+Union of the feature's contract `files` vs. those of features in `queued`/`building`/`review`
+(`$F/board feature get`). On overlap, show the shared paths and ask: queue anyway, or hold it in ready.

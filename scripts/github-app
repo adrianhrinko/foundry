@@ -1,0 +1,96 @@
+#!/usr/bin/env node
+// The crew's GitHub identity (a GitHub App on your account), so PRs and comments are by "<name>[bot]", not you.
+//   github-app setup [--name N]   create the app in your browser (one click on GitHub), then install it on repos
+//   github-app install            open the page to pick which repos the app may use
+//   github-app status             app, installations
+//   github-app token [owner/repo] print a short-lived token for the repo (default: this checkout's origin)
+// Only github.com is contacted. The private key stays in ~/.foundry/github-app/key.pem (mode 600).
+import http from 'node:http';
+import crypto from 'node:crypto';
+import { execFileSync, spawn } from 'node:child_process';
+import { fail, runMain } from './lib/common.mjs';
+import { appConfig, convertManifest, installations, repoOf, token, botUser } from './lib/ghapp.mjs';
+
+const openBrowser = (url) => spawn('open', [url], { stdio: 'ignore', detached: true }).unref();
+const esc = (s) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+
+async function setup(name) {
+  if (appConfig()) return console.log(`already set up: ${appConfig().slug} (${appConfig().html_url}). Delete ~/.foundry/github-app to start over.`);
+  let login = 'me';
+  try { login = execFileSync('gh', ['api', 'user', '-q', '.login'], { encoding: 'utf8' }).trim(); } catch {}
+  const state = crypto.randomBytes(16).toString('hex');
+  let done;
+  const finished = new Promise((r) => { done = r; });
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const port = server.address().port;
+    if (url.pathname === '/') {
+      const manifest = {
+        name: name || `${login}-foundry`,
+        url: `https://github.com/${login}`,
+        description: 'foundry crew: Claude agents that build, review and ship pull requests for you to review.',
+        public: false,
+        redirect_url: `http://127.0.0.1:${port}/callback`,
+        hook_attributes: { url: 'https://example.invalid/foundry', active: false },
+        default_permissions: { contents: 'write', pull_requests: 'write', issues: 'write', metadata: 'read', checks: 'read', actions: 'read' },
+        default_events: [],
+      };
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(`<!doctype html><title>foundry · create GitHub App</title>
+<body style="font:15px system-ui;margin:3em;max-width:40em">
+<h2>Create the foundry crew's GitHub App</h2>
+<p>GitHub will show the app with these permissions on <b>repos you choose</b>: code and pull requests (read/write),
+issues/comments (write), checks and actions (read). No webhooks. You can rename it on the next page.</p>
+<form method="post" action="https://github.com/settings/apps/new?state=${state}">
+<input type="hidden" name="manifest" value="${esc(JSON.stringify(manifest))}">
+<button style="font-size:16px;padding:.6em 1.2em">Continue to GitHub →</button></form></body>`);
+    }
+    if (url.pathname === '/callback') {
+      if (url.searchParams.get('state') !== state) { res.writeHead(400); return res.end('state mismatch'); }
+      try {
+        const app = await convertManifest(url.searchParams.get('code'));
+        res.writeHead(302, { Location: `https://github.com/apps/${app.slug}/installations/new` });
+        res.end();
+        done(app);
+      } catch (e) { res.writeHead(500); res.end(String(e.message)); done(null); }
+      return;
+    }
+    res.writeHead(404); res.end();
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const local = `http://127.0.0.1:${server.address().port}/`;
+  console.log(`Opening ${local} — click "Continue to GitHub", then "Create GitHub App", then pick the repos to install it on.`);
+  openBrowser(local);
+  const timer = setTimeout(() => done(null), 15 * 60 * 1000);
+  const app = await finished;
+  clearTimeout(timer);
+  server.close();
+  if (!app) fail('setup did not finish (no app created)');
+  await botUser().catch(() => {}); // its commit identity
+  console.log(`created ${app.slug} (${app.html_url}). Now choose the repos in the browser tab that opened.`);
+}
+
+runMain(async () => {
+  const [cmd, arg] = process.argv.slice(2).filter((a, i, all) => all[i - 1] !== '--name' && a !== '--name');
+  const nameIdx = process.argv.indexOf('--name');
+  switch (cmd) {
+    case 'setup': return setup(nameIdx > 0 ? process.argv[nameIdx + 1] : null);
+    case 'install': {
+      const app = appConfig() || fail('no app yet: github-app setup');
+      openBrowser(`https://github.com/apps/${app.slug}/installations/new`);
+      return console.log(`opened https://github.com/apps/${app.slug}/installations/new`);
+    }
+    case 'status': {
+      const app = appConfig();
+      if (!app) return console.log('no GitHub App: the crew uses your gh login (github-app setup to change that)');
+      const inst = await installations();
+      const bot = await botUser();
+      console.log(`${bot.login} (id ${bot.id}) · ${app.html_url}`);
+      for (const i of inst) console.log(`  installed on ${i.account.login} (${i.repository_selection === 'all' ? 'all repos' : 'selected repos'})`);
+      if (!inst.length) console.log('  not installed anywhere yet: github-app install');
+      return;
+    }
+    case 'token': return process.stdout.write(await token(arg || repoOf(process.cwd())));
+    default: fail('usage: github-app setup|install|status|token');
+  }
+});

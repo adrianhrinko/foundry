@@ -1,0 +1,118 @@
+#!/usr/bin/env node
+// Write a job file for a crew agent and send it (via `crew job`). Deterministic: no LLM tokens.
+//   job builder   build|fix|ship|sync <slug> [--agent builder-N] [--tasks T1,T2] [--inputs a,b] [--note ..] [--report line]
+//   job reviewer  review <slug> [--since sha]
+//   job architect plan    <slug>                 (prep: reports to the lead via --reply-to, default $HC_TERMINAL_ID)
+//   job architect resolve <slug> --target T|verify [--note why]
+//   job architect learn   <slug>                 (after a merge: distil lessons into learnings.md)
+//   --dry prints the file instead of sending it; --write-only writes it and prints its path (no send).
+// Reports go to the dispatcher's inbox (`board report`) unless --reply-to <terminal> is given.
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fail, git, mainRepo, loadConfig, runMain } from './lib/common.mjs';
+import { readBoard, feature, featureDir, waves } from './lib/store.mjs';
+
+const S = import.meta.dirname;
+const BOARD = path.join(S, 'board');
+const KINDS = { builder: ['build', 'fix', 'ship', 'sync'], reviewer: ['review'], architect: ['plan', 'resolve', 'learn'] };
+
+runMain(() => {
+  const argv = process.argv.slice(2);
+  const opt = {}, pos = [];
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--dry') opt.dry = true;
+    else if (argv[i] === '--write-only') opt.writeOnly = true;
+    else if (argv[i].startsWith('--')) opt[argv[i].slice(2)] = argv[++i];
+    else pos.push(argv[i]);
+  }
+  const [role, kind, slug] = pos;
+  if (!KINDS[role]?.includes(kind) || !slug) fail('usage: job <builder build|fix|ship|sync · reviewer review · architect plan|resolve> <slug> [opts]');
+
+  const repo = mainRepo();
+  const project = path.basename(repo);
+  const cfg = loadConfig(repo);
+  const f = feature(readBoard(project), slug);
+  const agent = opt.agent || (role === 'builder' ? f.builder : role) || fail('no builder assigned (--agent)');
+  const fdir = featureDir(project, slug);
+  const runs = path.join(fdir, 'runs');
+  const abs = (p) => (path.isAbsolute(p) ? p : path.join(fdir, p));
+  const tasks = opt.tasks ? opt.tasks.split(',') : Object.keys(f.tasks);
+  const spec = path.join(fdir, 'spec.md');
+  if (role !== 'architect' && !f.worktree) fail(`feature ${slug} has no worktree`);
+
+  const replyTo = opt['reply-to'] || (kind === 'plan' ? process.env.HC_TERMINAL_ID : null);
+  const report = (line) => (replyTo ? `hc send ${replyTo} "${line}"` : `${BOARD} report --from ${agent} "${line}"`);
+
+  const L = [`# job · ${agent} · ${kind} · ${slug}`, `feature: ${f.title} (${f.lane} lane)`];
+  if (f.worktree) L.push(`worktree: ${f.worktree}`, `branch: ${f.branch} · base: ${cfg.base_branch}${f.pr ? ` · PR #${f.pr}` : ''}`);
+  L.push(`board: ${BOARD} (contracts: board task get ${slug} <task>)`, `feature dir: ${fdir}`);
+  if (fs.existsSync(spec)) L.push(`spec: ${spec}`);
+  const learnings = path.join(path.dirname(path.dirname(fdir)), 'learnings.md');
+  if (fs.existsSync(learnings) && ['plan', 'review', 'build'].includes(kind)) L.push(`learnings: ${learnings} (past mistakes in this project: read before you start)`);
+  const R = [];
+
+  if (role === 'builder') {
+    L.push(`tasks: ${tasks.join(', ')}`);
+    if (kind === 'build') {
+      const w = waves(f).map((x) => x.filter((t) => tasks.includes(t))).filter((x) => x.length);
+      L.push('', 'Do: build the tasks wave by wave. Tasks in one wave may run as parallel implementer subagents', '(isolation: worktree) unless they share files; merge their branches into the feature branch.');
+      w.forEach((x, i) => L.push(`wave ${i + 1}: ${x.join(', ')}`));
+      R.push(`after each task: ${report(`done ${slug} <task> <short-sha>`)}`);
+    } else if (kind === 'fix') {
+      if (!opt.inputs) fail('fix needs --inputs');
+      L.push('', 'Do: fix exactly the findings in these inputs, commit, push:');
+      for (const p of opt.inputs.split(',')) L.push(`- ${abs(p)}`);
+      R.push(`when done: ${report((opt.report || `done ${slug} fix <sha>`).replace('<sha>', '<short-sha>'))}`);
+    } else if (kind === 'ship') {
+      if (!f.pr) fail('no PR recorded on the board');
+      L.push('', `Do: ship. PR body: ${path.join(S, 'pr-body')} ${slug} | gh pr edit ${f.pr} --body-file -`,
+        `then post the summary of ${path.join(runs, 'review.md')} as one PR comment ending with <!-- foundry -->. Don't mark the PR ready: the dispatcher does that once CI is green.`);
+      R.push(`when done: ${report(`pr ${slug} #${f.pr} ready`)}`);
+    } else if (kind === 'sync') {
+      L.push('', `Do: sync. git fetch origin && git merge --no-edit origin/${cfg.base_branch} (never rebase).`,
+        'Resolve conflicts only when the intent of both sides is clear; otherwise report blocked.',
+        'Run the acceptance commands of every task, then push.');
+      R.push(`when done: ${report(`done ${slug} sync <short-sha>`)}`, `conflict you can't resolve: ${report(`blocked ${slug}: merge conflict in <files>`)}`);
+    }
+  } else if (role === 'reviewer') {
+    const out = path.join(runs, 'review.md');
+    const n = fs.existsSync(runs) ? fs.readdirSync(runs).filter((x) => /^review(-r\d+)?\.md$/.test(x)).length : 0;
+    if (n && !opt.dry) fs.renameSync(out, path.join(runs, `review-r${n}.md`));
+    L.push(`tasks: ${tasks.join(', ')}`, '', `output: ${out}`, `diff: git diff ${cfg.base_branch}...HEAD (in the worktree)`);
+    if (opt.since) L.push(`re-review: check the previous findings in ${path.join(runs, `review-r${n}.md`)} and the diff since ${opt.since}`);
+    R.push(`when done: ${report(`review ${slug}: <B> blockers, <S> should, <N> nits → ${out}`)}`);
+  } else if (kind === 'plan') {
+    L.push('', `Do: plan. Read the spec, write task contracts with ${BOARD} task add ${slug} <id> --title .. --contract '<json>'`,
+      `(fields: files, acceptance, wiring, frozen, depends_on), then ${BOARD} plan ${slug}.`);
+    if (f.lane === 'full') L.push(`Also write an ADR to ${path.join(fdir, 'adr.md')}.`);
+    R.push(`when done: ${report(`planned ${slug}: <n> tasks, <w> waves`)}`);
+  } else if (kind === 'learn') {
+    L.push('', `Do: learn from ${slug} (merged). Evidence: ${runs} (check logs, review*.md, evidence.md, ci.log, pr-comments.md,`,
+      `resolution.md files), the board's decisions and notes (${BOARD} feature get ${slug}), and the merged diff if useful`,
+      `(gh pr diff ${f.pr || '<n>'}). Update ${learnings}: at most 3 new entries, each`,
+      '`- **What**: … · **Why**: … · **Prevention**: …` (one line, specific to this codebase, phrased as a rule for next time).',
+      'Merge with an existing entry instead of repeating it. Keep the file under ~60 entries: drop ones that no longer apply.',
+      'Nothing general or obvious ("write tests") and nothing about this feature only: lessons that change how the next feature is planned, built or reviewed.');
+    R.push(`when done: ${report(`learned ${slug}: <n> new, <m> merged`)}`);
+  } else {
+    if (!opt.target) fail('resolve needs --target');
+    const res = path.join(runs, opt.target, 'resolution.md');
+    fs.mkdirSync(path.dirname(res), { recursive: true });
+    L.push('', `Do: resolve ${opt.target}${opt.note ? `: ${opt.note}` : ''}.`, `evidence: ${path.join(runs, opt.target === 'verify' ? '' : opt.target)}`,
+      `If you can decide within the spec: write the builder's instructions to ${res}, record ${BOARD} decision ${slug} "<what and why>" --from architect.`);
+    R.push(`decided: ${report(`resolved ${slug} ${opt.target}: <one line>`)}`, `needs the human: ${report(`escalated ${slug} ${opt.target}: <why, one line>`)}`);
+  }
+  if (opt.note && kind !== 'resolve') L.push('', `note: ${opt.note}`);
+  L.push('', '## report (exactly one line, then stop)', ...R.map((r) => `- ${r}`));
+
+  const text = L.join('\n') + '\n';
+  if (opt.dry) return process.stdout.write(text);
+  fs.mkdirSync(path.join(fdir, 'jobs'), { recursive: true });
+  const seq = String(fs.readdirSync(path.join(fdir, 'jobs')).length + 1).padStart(2, '0');
+  const file = path.join(fdir, 'jobs', `${seq}-${agent}-${kind}.md`);
+  fs.mkdirSync(runs, { recursive: true });
+  fs.writeFileSync(file, text);
+  if (opt.writeOnly) return console.log(file);
+  execFileSync(path.join(S, 'crew'), ['job', agent, file], { stdio: 'inherit' });
+});

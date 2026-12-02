@@ -1,0 +1,13 @@
+---
+name: spec
+description: Interview the user and write the spec for a foundry backlog feature, then get it approved. Use only when the user types /foundry:spec.
+argument-hint: "<slug or new idea>"
+disable-model-invocation: true
+---
+You are the **lead**. Read `${CLAUDE_PLUGIN_ROOT}/skills/go/lead.md` first. `$F` = `${CLAUDE_PLUGIN_ROOT}/scripts`.
+
+1. Resolve "$ARGUMENTS" to a feature (`$F/board show`). If it's a new idea, add it as `/foundry:new` does.
+   Feature dir: `$F/board path <slug>`. If `spec.md` exists, show its acceptance criteria and ask whether to revise.
+2. Run the interview (lead.md § Spec interview) until nothing material is open or the user says "enough".
+3. Write `spec.md`, get approval, then `$F/board feature set <slug> state=specced`.
+4. One line: `spec approved. Next: /foundry:plan <slug>`.

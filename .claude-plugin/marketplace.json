@@ -1,0 +1,7 @@
+{
+  "name": "foundry-local",
+  "owner": { "name": "Adrian Hrinko" },
+  "plugins": [
+    { "name": "foundry", "source": "./", "description": "Software factory with a human in the loop for Claude Code + Herdr." }
+  ]
+}

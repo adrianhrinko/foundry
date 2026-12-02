@@ -1,0 +1,75 @@
+#!/usr/bin/env node
+// Run a task's contract checks in the feature worktree. The builder never self-certifies; the lead runs this.
+//   check <slug> <task>
+// Checks (all against merge-base with base_branch, committed changes only):
+//   acceptance  each contract.acceptance command exits 0
+//   stubs       no added TODO/FIXME/XXX/"not implemented" lines
+//   frozen      no changes to contract.frozen paths (tests the builder must not weaken)
+//   wiring      each contract.wiring symbol appears in a file outside the ones that define it
+//   scope       changes outside contract.files are listed (warning only)
+//   clean       uncommitted changes are listed (warning only)
+// Writes <feature>/runs/<task>/check.log, prints one summary line, exits 1 on failure.
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fail, git, mainRepo, loadBoard, loadConfig, foundryHome, runMain } from './lib/common.mjs';
+
+const STUB = /\b(TODO|FIXME|XXX)\b|not implemented|NotImplementedError|unimplemented!\(|todo!\(/i;
+
+runMain(() => {
+  const [slug, id] = process.argv.slice(2);
+  if (!slug || !id) fail('usage: check <slug> <task>');
+  const repo = mainRepo();
+  const project = path.basename(repo);
+  const f = loadBoard(project).features[slug] || fail(`no feature ${slug}`);
+  const t = f.tasks[id] || fail(`no task ${id}`);
+  const wt = f.worktree || fail(`feature ${slug} has no worktree`);
+  const c = t.contract || {};
+  const base = git(['merge-base', 'HEAD', loadConfig(repo).base_branch], wt);
+
+  const log = [], fails = [], warns = [];
+  const section = (title, body) => log.push(`## ${title}\n${body}\n`);
+
+  for (const cmd of c.acceptance || []) {
+    const r = spawnSync(cmd, { cwd: wt, shell: true, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    const out = `${r.stdout || ''}${r.stderr || ''}`.split('\n').slice(-80).join('\n');
+    section(`acceptance: ${cmd} → exit ${r.status}`, out);
+    if (r.status !== 0) fails.push(`acceptance "${cmd}"`);
+  }
+  if (!(c.acceptance || []).length) warns.push('no acceptance commands');
+
+  const OWN = ['--', '.', ':(exclude)docs/foundry'];
+  const changed = git(['diff', '--name-only', `${base}..HEAD`, ...OWN], wt).split('\n').filter(Boolean);
+  const stubs = [];
+  let file = null;
+  for (const line of git(['diff', '-U0', `${base}..HEAD`, ...OWN], wt).split('\n')) {
+    if (line.startsWith('+++ ')) file = line.slice(6);
+    else if (line.startsWith('+') && STUB.test(line)) stubs.push(`${file}: ${line.slice(1).trim()}`);
+  }
+  if (stubs.length) { fails.push(`${stubs.length} stub line(s)`); section('stubs', stubs.join('\n')); }
+
+  const frozen = changed.filter((p) => (c.frozen || []).some((fz) => p === fz || p.startsWith(fz.replace(/\/?$/, '/'))));
+  if (frozen.length) { fails.push(`frozen paths changed`); section('frozen paths changed', frozen.join('\n')); }
+
+  for (const sym of c.wiring || []) {
+    const r = spawnSync('git', ['grep', '-l', '-w', '-F', sym], { cwd: wt, encoding: 'utf8' });
+    const hits = (r.stdout || '').split('\n').filter(Boolean);
+    if (hits.length < 2) { fails.push(`"${sym}" not wired`); section(`wiring: ${sym}`, `found only in: ${hits.join(', ') || 'nowhere'}`); }
+  }
+
+  if ((c.files || []).length) {
+    const outside = changed.filter((p) => !c.files.some((s) => p === s || p.startsWith(s.replace(/\/?$/, '/'))));
+    if (outside.length) { warns.push(`${outside.length} file(s) outside scope`); section('outside scope (warning)', outside.join('\n')); }
+  }
+  const dirty = git(['status', '--porcelain'], wt);
+  if (dirty) { warns.push('uncommitted changes'); section('uncommitted (warning)', dirty); }
+  if (!changed.length) fails.push('no committed changes');
+
+  const summary = `check ${slug}/${id}: ${fails.length ? `FAIL (${fails.join(', ')})` : 'PASS'}${warns.length ? ` · warn: ${warns.join(', ')}` : ''}`;
+  const dir = path.join(foundryHome(), project, 'features', slug, 'runs', id);
+  fs.mkdirSync(dir, { recursive: true });
+  const logFile = path.join(dir, 'check.log');
+  fs.writeFileSync(logFile, `${summary}\nbase ${base} · changed: ${changed.join(', ') || '-'}\n\n${log.join('\n')}`);
+  console.log(`${summary} → ${logFile}`);
+  if (fails.length) process.exitCode = 1;
+});
