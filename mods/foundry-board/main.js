@@ -63,7 +63,7 @@ export default class FoundryBoard extends View {
 
   openPage(ecx, f) {
     this.stopEditing();
-    this.page = f.slug; this.tab = ["review", "done"].includes(f.state) ? "overview" : "brief"; this.summary = ""; this.spec = ""; this.msg = null; this.confirmMerge = null;
+    this.page = f.slug; this.tab = ["review", "done"].includes(f.state) ? "overview" : "brief"; this.summary = ""; this.spec = ""; this.msg = null; this.confirmMerge = null; this.confirmStart = null;
     this.needReload = true; ecx.notify();
   }
 
@@ -118,6 +118,11 @@ export default class FoundryBoard extends View {
         .child(div().px(8).py(2).rounded(10).text_size(11.5).bg(f.state === "review" ? t.idle : f.state === "needs-you" ? t.blocked : t.raised)
           .text_color(f.state === "review" || f.state === "needs-you" ? t.background ?? "#000000" : t.muted).child(f.state === "review" ? "ready for review" : f.state))
         .child(div().flex_1())
+        .when(f.state === "idea", (e) => e.child(this.btn(t, "spec", "Spec in lead", () => this.act("Spec", `${s}/crew`, ["lead", `/fy:spec ${f.slug}`]), true)))
+        .when(f.state === "specced", (e) => e.child(this.btn(t, "plan", "Plan in lead", () => this.act("Plan", `${s}/crew`, ["lead", `/fy:plan ${f.slug}`]), true)))
+        .when(["specced", "planning", "planned"].includes(f.state) && Object.keys(f.tasks || {}).length > 0, (e) =>
+          e.child(this.btn(t, "ready", "Mark ready", () => this.markReady(f))))
+        .when(f.state === "ready", (e) => e.child(this.btn(t, "start", this.confirmStart === f.slug ? "Start anyway" : "Start", () => this.start(f), true)))
         .when(!["done", "dropped"].includes(f.state) && !this.editing, (e) => e.child(this.btn(t, "edit", "Edit", () => this.startEditing(f))))
         .when(Boolean(f.worktree), (e) => e.child(this.btn(t, "review", "Review", () => this.act("Review", `${s}/review`, [f.slug]), f.state === "review")))
         .when(f.state === "review", (e) => e.child(this.btn(t, "merge", this.confirmMerge === f.slug ? "Confirm: merge" : "Merge", (_e, ecx) => {
@@ -163,6 +168,22 @@ export default class FoundryBoard extends View {
         ...list("Files", c.files, true), ...list("Must be wired into", c.wiring, true), ...list("Tests it may not change", c.frozen, true));
     }
     return L.join("\n");
+  }
+
+  // Tasks you wrote or changed yourself (Edit) count as the approved plan.
+  async markReady(f) {
+    const b = `${this.scripts}/board`;
+    const r = await exec(b, ["plan", f.slug], { cwd: this.repo }).catch((e) => ({ code: 1, stderr: String(e) }));
+    if (r.code !== 0) { this.msg = `Mark ready: ${(r.stderr || "").trim().split("\n").at(-1)}`; this.dirty = true; return; }
+    this.act("Mark ready", b, ["feature", "set", f.slug, "state=ready"]);
+  }
+
+  // Start queues the feature; on a file overlap with work in progress it asks for a second click.
+  async start(f) {
+    const force = this.confirmStart === f.slug;
+    this.confirmStart = null;
+    await this.act("Start", `${this.scripts}/start`, force ? [f.slug, "--force"] : [f.slug]);
+    if (!force && this.msg?.includes("Start again")) this.confirmStart = f.slug;
   }
 
   // ---------- editing the brief in place ----------
@@ -257,6 +278,8 @@ export default class FoundryBoard extends View {
       .child(h_flex().flex_none().px(14).py(9).gap(14).items_center().border_b(1).border_color(t.border)
         .child(div().text_size(14).font_semibold().text_color(t.foreground).child(`foundry · ${this.project}`))
         .child(div().text_size(12).text_color(needs ? t.blocked : t.muted).child(needs ? `⚠ ${needs} need${needs === 1 ? "s" : ""} you` : "nothing needs you"))
+        .when(Object.values(this.board.attention || {}).includes("blocked"), (el) => el.child(div().text_size(12).text_color(t.blocked)
+          .child(`${Object.keys(this.board.attention).filter((a) => this.board.attention[a] === "blocked").join(", ")} asking you (its tab)`)))
         .child(div().text_size(12).text_color(t.dim).child(this.crew.dispatcher ? "dispatcher on" : "dispatcher off"))
         .when(Boolean(this.app), (el) => el.child(div().text_size(12).text_color(t.working).child(`app · ${this.app.slug} running`)))
         .child(div().flex_1())

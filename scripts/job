@@ -87,7 +87,8 @@ runMain(() => {
     R.push(`when done: ${report(`review ${slug}: <B> blockers, <S> should, <N> nits → ${out}`)}`);
   } else if (kind === 'plan') {
     L.push('', `Do: plan. Read the spec, write task contracts with ${BOARD} task add ${slug} <id> --title .. --contract '<json>'`,
-      `(fields: files, acceptance, wiring, frozen, depends_on), then ${BOARD} plan ${slug}.`);
+      `(fields: criteria, files, acceptance, wiring, frozen, depends_on), then ${BOARD} plan ${slug}.`,
+      'Ask the human yourself (AskUserQuestion) about decisions the spec leaves open; record each with board decision.');
     if (f.lane === 'full') L.push(`Also write an ADR to ${path.join(fdir, 'adr.md')}.`);
     R.push(`when done: ${report(`planned ${slug}: <n> tasks, <w> waves`)}`);
   } else if (kind === 'learn') {

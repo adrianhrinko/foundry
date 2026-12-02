@@ -1,0 +1,35 @@
+#!/usr/bin/env node
+// Queue a ready feature (the board's Start button; /fy:run does the same from chat).
+//   start <slug> [--force]
+// Refuses when the feature isn't ready or has no tasks. When its files overlap a feature in progress, it says
+// which and exits 3; --force queues it anyway. The dispatcher starts it when a builder slot is free.
+import path from 'node:path';
+import { fail, mainRepo, runMain } from './lib/common.mjs';
+import { readBoard, withBoard, feature } from './lib/store.mjs';
+import { alive, crewState } from './lib/agents.mjs';
+
+const ACTIVE = ['queued', 'building', 'needs-you', 'review'];
+const files = (f) => Object.values(f.tasks).flatMap((t) => t.contract.files);
+const near = (a, b) => a === b || a.startsWith(b.replace(/\/?$/, '/')) || b.startsWith(a.replace(/\/?$/, '/'));
+
+runMain(() => {
+  const slug = process.argv[2] || fail('usage: start <slug> [--force]');
+  const project = path.basename(mainRepo());
+  const board = readBoard(project);
+  const f = feature(board, slug);
+  if (f.state !== 'ready') fail(`${slug} is ${f.state}, not ready`);
+  if (!Object.keys(f.tasks).length) fail(`${slug} has no tasks yet`);
+  const mine = files(f);
+  const overlaps = Object.values(board.features).filter((o) => o.slug !== slug && ACTIVE.includes(o.state))
+    .map((o) => [o.slug, [...new Set(files(o).filter((x) => mine.some((y) => near(x, y))))]]).filter(([, xs]) => xs.length);
+  if (overlaps.length && !process.argv.includes('--force')) {
+    console.log(`overlaps ${overlaps.map(([s, xs]) => `${s} (${xs.slice(0, 3).join(', ')})`).join('; ')}: Start again to queue anyway`);
+    process.exitCode = 3;
+    return;
+  }
+  withBoard(project, (b) => Object.assign(feature(b, slug), { state: 'queued', queued_at: new Date().toISOString() }));
+  const position = Object.values(readBoard(project).features).filter((o) => o.state === 'queued').length;
+  const { crew } = crewState(project);
+  const on = crew.dispatcher?.terminal && alive(crew.dispatcher.terminal);
+  console.log(`${slug} queued (position ${position})${on ? '' : ': the dispatcher is off, run /fy:up'}`);
+});

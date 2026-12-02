@@ -50,8 +50,8 @@ The second one can be automated per project or feature with the merge policy (se
 | `/fy:config [key [value]]` | Shows or changes a setting in `.foundry.toml` (e.g. `merge.auto quick`). |
 | **Prepare** | |
 | `/fy:new [--quick] [--auto-merge] <idea>` | Adds an idea to the backlog. `--quick`: agree a one-task contract now, ready at once. |
-| `/fy:spec <slug>` | Interviews you (questions with recommended answers, until done or "enough"), writes the spec, asks you to approve. |
-| `/fy:plan <slug>` | The architect splits the spec into tasks with dependencies; you approve or edit; the feature is ready. |
+| `/fy:spec <slug>` | Offers to split a big idea into several features, then interviews you (questions with recommended answers, until done or "enough"), writes the spec, asks you to approve. |
+| `/fy:plan <slug>` | The architect asks about open decisions, splits the spec into vertical slices (each with its spec criteria and checks); you approve or edit; the feature is ready. |
 | **Run** | |
 | `/fy:run <slug>… [--auto-merge \| --review]` | Queues ready features (warns about file overlaps). The dispatcher starts each in its own Herdr space. |
 | `/fy:go <change>` | Shortcut: triage → new (+ spec + plan if needed) → run. |
@@ -69,7 +69,10 @@ The second one can be automated per project or feature with the merge policy (se
 
 - **Board** (`board` tab): click a ticket for its page: **Brief** (the spec or idea, and every task's acceptance criteria,
   checks and files), **Overview** (summary: changes, checks, agent review, decisions, effort) and **Activity**.
-  Buttons: **Edit** · **Review** · **Merge** (click twice) · **Try** · **Editor** · **Builder** · **Auto-merge**.
+  Buttons by state: **Spec in lead** (idea) · **Plan in lead** (specced) · **Mark ready** (your own tasks, from Edit) ·
+  **Start** (ready; asks again on a file overlap) · **Edit** · **Review** · **Merge** (click twice) · **Try** · **Editor** · **Builder** · **Auto-merge**.
+- **Spec in lead** / **Plan in lead** type `/fy:spec <slug>` / `/fy:plan <slug>` into your `lead` session (when it's idle)
+  and switch to it: interviews and the architect's questions happen in chat, not on the board.
 - **Edit** turns the Brief into two editors, Spec (`spec.md`) and Tasks (`tasks.md`); **Save** applies the tasks to the
   board (a mistake shows its line and keeps your text). From a terminal: `scripts/edit <slug> --here` uses `$EDITOR`. Before a feature starts you can add and remove tasks; after, only change them,
   and the crew picks the change up with its next job or check.
@@ -107,7 +110,10 @@ Auto-merge happens only when: the agent review approves, all checks pass, no age
 | **reviewer** | reviews every feature before you see it | `reviewer` tab |
 | **builder-&lt;slug&gt;** | builds one feature, commits locally, never pushes or merges | the feature's own space |
 
-Agents ask you before anything outside the repo, irreversible, or security-related (Herdr shows them *blocked*).
+Agents ask you before anything outside the repo, irreversible, or security-related, and ask you themselves, in their
+own tab, when a decision is yours: the architect about architecture and open trade-offs while planning or unblocking,
+a builder about product behaviour the spec doesn't settle. Herdr shows them *blocked*; the board says who is asking.
+Your answers are recorded as decisions and show up in the review summary.
 
 ## Files
 

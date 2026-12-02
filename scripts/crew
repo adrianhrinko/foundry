@@ -7,7 +7,8 @@
 //   crew ls                  agent → terminal, status
 //   crew job <agent> <file>  send "job <file>"; the file says how to report
 //   crew send <agent> <text>
-//   crew clear <agent|all>   /clear its context (typed as keys; hc send can't run slash commands)
+//   crew clear <agent|all>   /clear its context (typed as keys)
+//   crew lead <text>         type a command into your lead session (e.g. "/fy:plan x") and focus it; only when it's idle
 //   crew id <agent>
 // State: ~/.foundry/<project>/crew.json.
 import fs from 'node:fs';
@@ -113,6 +114,19 @@ runMain(() => {
       }
       break;
     }
-    default: fail('commands: up down ls job send clear id');
+    case 'lead': {
+      // The board's Spec/Plan buttons: the conversation happens in your lead session, not on the board.
+      const text = [a1, ...rest].join(' ') || fail('usage: crew lead <text>');
+      const leads = hcJson(['ls', '--label', 'foundry.role=lead', '--label', `foundry.project=${project}`]).terminals;
+      const t = leads.find((x) => x.state === 'live') || fail('no lead session: run /fy:up in your Claude session first');
+      if (['working', 'blocked'].includes(t.status)) fail(`lead is ${t.status}: wait for it, or type ${text} there yourself`);
+      // Sent without HC_TERMINAL_ID, so it arrives as typed text (an agent-to-agent message would be wrapped).
+      const env = { ...process.env }; delete env.HC_TERMINAL_ID;
+      execFileSync('hc', ['send', t.address, text], { env, stdio: 'ignore' });
+      herdr(['do', 'agent.focus', JSON.stringify({ terminal: t.address })]);
+      console.log(`${text} sent to lead`);
+      break;
+    }
+    default: fail('commands: up down ls job send clear id lead');
   }
 });

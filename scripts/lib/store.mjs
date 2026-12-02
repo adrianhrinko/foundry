@@ -114,6 +114,7 @@ export function renderPlan(f) {
     const c = t.contract;
     L.push('', `## ${id} · ${t.title}`);
     if (c.depends_on.length) L.push(`- depends on: ${c.depends_on.join(', ')}`);
+    if (c.criteria?.length) L.push('- criteria:', ...c.criteria.map((x) => `  - ${x}`));
     L.push(`- files: ${c.files.join(', ') || '-'}`, `- acceptance: ${c.acceptance.map((a) => `\`${a}\``).join(', ') || '-'}`);
     if (c.wiring.length) L.push(`- wiring: ${c.wiring.join(', ')}`);
     if (c.frozen.length) L.push(`- frozen: ${c.frozen.join(', ')}`);

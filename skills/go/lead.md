@@ -15,6 +15,7 @@ Slug: 2-4 lowercase words, dashes (`recipe-url-import`). Title: imperative, ≤ 
 ## Quick contract (one task, T1). Show exactly this and wait:
 ```
 quick · <slug> · <title>
+criteria:   <what must be true when done, 1-4 testable lines>
 files:      <paths the builder may change>
 acceptance: <cheap, specific commands, e.g. one test file run>
 wiring:     <new exported symbols that must be used elsewhere, or ->
@@ -23,9 +24,12 @@ OK? (y / edit)
 ```
 If no test exists, the builder writes one, and acceptance runs that test file.
 On y: `$F/board feature add <slug> --title "<title>" --lane quick --state ready` (skip if it exists), then
-`$F/board task add <slug> T1 --title "<title>" --contract '{"files":[..],"acceptance":[..],"wiring":[..],"frozen":[..]}'`.
+`$F/board task add <slug> T1 --title "<title>" --contract '{"criteria":[..],"files":[..],"acceptance":[..],"wiring":[..],"frozen":[..]}'`.
 
 ## Spec interview
+- Scope first: if the idea holds several capabilities that could ship and be tested separately, propose a split
+  before anything else: a numbered list (slug, one line each, build order) and ask. On yes, add the others as ideas
+  (`$F/board feature add` + `$F/board note`, as /fy:new does) and continue with the first.
 - Before asking, read what the code already answers.
 - Use AskUserQuestion: ≤ 4 questions per round, each with 2-4 options, the recommended one first and marked
   "(Recommended)". Ask about behaviour, edge cases, non-goals and constraints, not implementation.

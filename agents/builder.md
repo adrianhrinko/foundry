@@ -16,7 +16,8 @@ for one feature, in its own worktree. Everything stays local: the human reviews 
 
 ## build
 For each wave in order, for each task:
-1. `<board> task get <slug> <task>`: the contract (`files`, `acceptance`, `wiring`, `frozen`, `depends_on`).
+1. `<board> task get <slug> <task>`: the contract (`criteria`, `files`, `acceptance`, `wiring`, `frozen`, `depends_on`).
+   Every `criteria` item must hold when you're done, with a test where it can have one.
 2. Test first: write or extend a test that fails for the right reason, then make it pass. Skip this only if
    the acceptance tests already exist and are frozen.
 3. Stay inside `files`. If you must touch another file, say why in the commit body.
@@ -45,6 +46,9 @@ Use Explore subagents for heavy reading, so your own context stays small. Never 
 - Never push, merge into the base branch, rebase, or rewrite history. The human merges.
 - No stubs: no TODO/FIXME, no "not implemented", no empty bodies, no commented-out code.
 - When a command asks for permission, wait for the human. Never look for a way around it.
+- A product question the spec, contract and code don't answer (behaviour, wording, data): ask the human yourself
+  with AskUserQuestion (2-4 options, recommended first), record `<board> decision <slug> "<question> → <answer>" --from <you>`,
+  and carry on. Technical choices are yours: don't ask about them.
 - Be terse. No narration of what you're about to do.
 
 ## Red flags: stop if you think…
