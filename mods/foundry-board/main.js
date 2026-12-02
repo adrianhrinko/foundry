@@ -1,10 +1,10 @@
 // foundry board: kanban of ~/.foundry/<project>/board.json, live; click a ticket for its full page
-// (Overview · Activity). Review happens in herdr-annotator (Review button → its tab in the feature's space).
+// (Brief · Overview · Activity). Review happens in herdr-annotator (Review button → its tab in the feature's space).
 // Opened by /fy:board:
 //   herdr-app do tab.new --name board --mod foundry-board --props '{"project":"<p>","scripts":"<plugin>/scripts","repo":"<repo>"}'
 import { View, div } from "gpui-kit";
-import { v_flex, h_flex, TextView } from "gpui-base";
-import { props, readTextFile, watchFolder, exec, run, theme, home } from "herdr";
+import { v_flex, h_flex, TextView, Editor, EditorState } from "gpui-base";
+import { props, readTextFile, writeTextFile, watchFolder, exec, run, theme, home, settings } from "herdr";
 
 const COLUMNS = [
   ["Ideas", ["idea"]],
@@ -24,13 +24,14 @@ export default class FoundryBoard extends View {
     this.repo = p.repo;
     this.dir = `${home()}/.foundry/${p.project}`;
     this.board = null; this.crew = {}; this.log = []; this.msg = null; this.confirmMerge = null;
-    this.page = null; this.tab = "overview"; this.summary = "";
+    this.page = null; this.tab = "brief"; this.summary = ""; this.spec = ""; this.editing = null;
     this.reload(cx);
     // Redraws after clicks and background actions: handlers set flags, this loop (a live context) applies them.
     this.needReload = false; this.dirty = false;
     cx.spawn(async (cx) => {
-      for (;;) {
+      for (let i = 1; ; i++) {
         await cx.sleep(200);
+        if (this.page && i % 10 === 0) this.needReload = true; // the page's files (spec, summary) aren't watched
         if (this.needReload) { this.needReload = false; await this.reload(cx); }
         else if (this.dirty) { this.dirty = false; cx.notify(); }
       }
@@ -44,7 +45,10 @@ export default class FoundryBoard extends View {
     this.app = parse(await readTextFile(`${this.dir}/app.json`), null);
     const log = (await readTextFile(`${this.dir}/dispatch.log`)) ?? "";
     this.log = log.trim().split("\n").slice(-4).map((l) => l.replace(/^\S+ /, ""));
-    if (this.page) this.summary = (await readTextFile(`${this.dir}/features/${this.page}/runs/summary.md`)) ?? "";
+    if (this.page) {
+      this.summary = (await readTextFile(`${this.dir}/features/${this.page}/runs/summary.md`)) ?? "";
+      this.spec = (await readTextFile(`${this.dir}/features/${this.page}/spec.md`)) ?? "";
+    }
     cx.notify();
   }
 
@@ -58,7 +62,8 @@ export default class FoundryBoard extends View {
   }
 
   openPage(ecx, f) {
-    this.page = f.slug; this.tab = "overview"; this.summary = ""; this.msg = null; this.confirmMerge = null;
+    this.stopEditing();
+    this.page = f.slug; this.tab = ["review", "done"].includes(f.state) ? "overview" : "brief"; this.summary = ""; this.spec = ""; this.msg = null; this.confirmMerge = null;
     this.needReload = true; ecx.notify();
   }
 
@@ -108,11 +113,12 @@ export default class FoundryBoard extends View {
       .cursor_pointer().on_click((_e, ecx) => { this.tab = id; ecx.notify(); }).child(label);
     return v_flex().flex_none().border_b(1).border_color(t.border)
       .child(h_flex().px(14).pt(10).gap(10).items_center()
-        .child(this.btn(t, "back", "← Board", (_e, ecx) => { this.page = null; this.msg = null; ecx.notify(); }))
+        .child(this.btn(t, "back", "← Board", (_e, ecx) => { this.stopEditing(); this.page = null; this.msg = null; ecx.notify(); }))
         .child(div().text_size(17).font_semibold().text_color(t.foreground).truncate().child(f.title))
         .child(div().px(8).py(2).rounded(10).text_size(11.5).bg(f.state === "review" ? t.idle : f.state === "needs-you" ? t.blocked : t.raised)
           .text_color(f.state === "review" || f.state === "needs-you" ? t.background ?? "#000000" : t.muted).child(f.state === "review" ? "ready for review" : f.state))
         .child(div().flex_1())
+        .when(!["done", "dropped"].includes(f.state) && !this.editing, (e) => e.child(this.btn(t, "edit", "Edit", () => this.startEditing(f))))
         .when(Boolean(f.worktree), (e) => e.child(this.btn(t, "review", "Review", () => this.act("Review", `${s}/review`, [f.slug]), f.state === "review")))
         .when(f.state === "review", (e) => e.child(this.btn(t, "merge", this.confirmMerge === f.slug ? "Confirm: merge" : "Merge", (_e, ecx) => {
           if (this.confirmMerge !== f.slug) { this.confirmMerge = f.slug; this.msg = "click Merge again to confirm"; ecx.notify(); return; }
@@ -131,6 +137,7 @@ export default class FoundryBoard extends View {
         .when(Boolean(f.attention), (e) => e.child(div().text_color(t.blocked).child(`⚠ ${f.attention}`)))
         .when(Boolean(this.msg), (e) => e.child(div().text_color(t.foreground).child(this.msg))))
       .child(h_flex().px(8).pt(6)
+        .child(tab("brief", "Brief"))
         .child(tab("overview", "Overview"))
         .child(tab("activity", "Activity")));
   }
@@ -141,6 +148,85 @@ export default class FoundryBoard extends View {
       .child(this.summary
         ? TextView.markdown(`sum-${this.page}`, this.summary).w_full().text_size(13.5).text_color(t.foreground)
         : div().text_size(13.5).text_color(t.muted).child("The summary appears here when the feature is ready for review.")));
+  }
+
+  // The spec (or the idea) and every task's contract, as one Markdown page. Edit changes both.
+  briefMarkdown(f) {
+    const idea = f.notes?.find((n) => n.from === "lead")?.text;
+    const L = [this.spec.trim() || `# ${f.title}\n\n${idea || "_No spec yet: /fy:spec, or Edit to write one._"}`];
+    const list = (label, xs, code) => xs?.length ? [`**${label}**`, ...xs.map((x) => `- ${code ? `\`${x}\`` : x}`), ""] : [];
+    for (const [id, x] of Object.entries(f.tasks || {})) {
+      const c = x.contract || {};
+      L.push("", `## ${id} · ${x.title}${x.state === "done" ? " ✓" : ""}`, "",
+        ...(c.depends_on?.length ? [`after ${c.depends_on.join(", ")}`, ""] : []),
+        ...list("Acceptance criteria", c.criteria), ...list("Acceptance commands", c.acceptance, true),
+        ...list("Files", c.files, true), ...list("Must be wired into", c.wiring, true), ...list("Tests it may not change", c.frozen, true));
+    }
+    return L.join("\n");
+  }
+
+  // ---------- editing the brief in place ----------
+  // spec.md and tasks.md (written by `edit --write`) in two editors; Save writes them (refusing if they changed
+  // meanwhile) and `edit --apply` puts the tasks back on the board.
+  async startEditing(f) {
+    this.msg = "opening…"; this.dirty = true;
+    const r = await exec(`${this.scripts}/edit`, [f.slug, "--write"], { cwd: this.repo }).catch((e) => ({ code: 1, stderr: String(e) }));
+    if (r.code !== 0) { this.msg = `Edit: ${(r.stderr || r.stdout || "").trim().split("\n").at(-1)}`; this.dirty = true; return; }
+    const paths = JSON.parse(r.stdout.trim().split("\n").at(-1));
+    const t = theme(), syntax = { heading: t.ansi4, strong: t.ansi5, code: t.ansi2, list: t.ansi3, link: t.ansi6, quote: t.dim };
+    const part = async (label, file) => {
+      if (!file) return null;
+      const text = (await readTextFile(file)) ?? "";
+      return { label, file, text, state: EditorState.new({ language: "markdown", value: text, soft_wrap: true, line_numbers: false, folding: false, syntax }) };
+    };
+    this.tab = "brief";
+    this.editing = { slug: f.slug, parts: [await part("Spec", paths.spec), await part("Tasks", paths.tasks)].filter(Boolean) };
+    this.editing.parts[0]?.state.focus();
+    this.msg = null; this.dirty = true;
+  }
+
+  stopEditing() {
+    for (const p of this.editing?.parts ?? []) p.state.release();
+    this.editing = null;
+  }
+
+  async saveEditing() {
+    const ed = this.editing;
+    this.msg = "saving…"; this.dirty = true;
+    try {
+      for (const p of ed.parts) {
+        const v = p.state.value();
+        if (v !== p.text) { await writeTextFile(p.file, v, p.text); p.text = v; }
+      }
+    } catch (e) {
+      this.msg = `not saved: a file changed meanwhile (${String(e).slice(0, 80)}); Cancel and Edit again`; this.dirty = true; return;
+    }
+    const r = ed.parts.some((p) => p.label === "Tasks")
+      ? await exec(`${this.scripts}/edit`, [ed.slug, "--apply"], { cwd: this.repo }).catch((e) => ({ code: 1, stderr: String(e) }))
+      : { code: 0, stdout: `${ed.slug}: spec saved` };
+    const last = (r.stdout || r.stderr || "").trim().split("\n").at(-1);
+    if (r.code !== 0) { this.msg = `not applied: ${last.replace(/^edit: /, "")}`; this.dirty = true; return; }
+    if (this.editing === ed) this.stopEditing();
+    this.msg = last; this.needReload = true;
+  }
+
+  editView(t) {
+    const font = settings();
+    return v_flex().flex_1().min_h(0).p(14).gap(8)
+      .child(h_flex().gap(8).items_center()
+        .child(this.btn(t, "save", "Save", () => this.saveEditing(), true))
+        .child(this.btn(t, "cancel", "Cancel", (_e, ecx) => { this.stopEditing(); this.msg = null; ecx.notify(); }))
+        .child(div().text_size(12).text_color(t.dim).child("tasks: \"## T1: title\", then criteria / files / acceptance / wiring / frozen / depends_on with \"- item\" lines")))
+      .children(this.editing.parts.map((p) => v_flex().flex_1().min_h(0).gap(4)
+        .child(div().text_size(12).font_semibold().text_color(t.muted).child(p.label.toUpperCase()))
+        .child(div().flex_1().min_h(0).rounded(6).border_1().border_color(t.border).overflow_hidden()
+          .child(Editor.new(p.state).font_family(font.font_family).text_size(font.font_size).size_full()))));
+  }
+
+  briefTab(f, t) {
+    if (this.editing?.slug === f.slug) return this.editView(t);
+    return div().flex_1().min_h(0).relative().child(v_flex().id("brief").absolute().inset_0().overflow_y_scroll().p(18)
+      .child(TextView.markdown(`brief-${this.page}`, this.briefMarkdown(f)).w_full().text_size(13.5).text_color(t.foreground)));
   }
 
   activityTab(f, t) {
@@ -156,7 +242,7 @@ export default class FoundryBoard extends View {
   }
 
   pageView(f, t) {
-    const body = this.tab === "activity" ? this.activityTab(f, t) : this.overviewTab(f, t);
+    const body = this.tab === "activity" ? this.activityTab(f, t) : this.tab === "brief" ? this.briefTab(f, t) : this.overviewTab(f, t);
     return v_flex().size_full().child(this.header(f, t)).child(v_flex().flex_1().min_h(0).child(body));
   }
 

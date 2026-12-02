@@ -1,0 +1,101 @@
+#!/usr/bin/env node
+// Edit a feature's brief by hand: its spec (spec.md, read by the agents as is) and its task contracts
+// (tasks.md, written from the board and applied back when you close the editor).
+//   edit <slug>             open the editor in a tab of the project's Herdr space (board Edit button)
+//   edit <slug> --here      open it in this terminal and apply when it closes
+//   edit <slug> --apply     apply tasks.md to the board (no editor)
+//   edit <slug> --write     write spec.md/tasks.md for editing and print their paths as JSON (board Brief → Edit)
+// Editor: $VISUAL, $EDITOR, [review] editor (GUI editors get --wait), else cursor/code/zed, else nvim/vim/nano.
+// Before a feature starts, tasks can be added and removed; after, only changed. Changes reach the crew with their
+// next job or check (the builder isn't interrupted).
+import fs from 'node:fs';
+import path from 'node:path';
+import readline from 'node:readline/promises';
+import { spawnSync } from 'node:child_process';
+import { fail, mainRepo, loadConfig, runMain, FoundryError } from './lib/common.mjs';
+import { readBoard, withBoard, feature, featureDir, tasksText, parseTasksText, applyTasks, renderPlan } from './lib/store.mjs';
+import { herdr, herdrSpaces, projectSpace } from './lib/agents.mjs';
+
+const has = (cmd) => spawnSync('sh', ['-c', `command -v ${cmd}`], { stdio: 'ignore' }).status === 0;
+const GUI = ['cursor', 'code', 'zed', 'subl'];
+
+function editorArgv(cfg) {
+  const pick = process.env.VISUAL || process.env.EDITOR || cfg.review?.editor || GUI.find(has) || ['nvim', 'vim', 'nano'].find(has)
+    || fail('no editor found: set $EDITOR or [review] editor in .foundry.toml');
+  const argv = pick.split(/\s+/);
+  if (GUI.includes(path.basename(argv[0])) && !argv.includes('--wait') && !argv.includes('-w')) argv.push('--wait');
+  return argv;
+}
+
+// Writes the editable files and returns their paths.
+function prepare(project, f) {
+  const dir = featureDir(project, f.slug);
+  fs.mkdirSync(dir, { recursive: true });
+  const files = [];
+  const spec = path.join(dir, 'spec.md');
+  if (!fs.existsSync(spec) && !Object.keys(f.tasks).length) {
+    const idea = f.notes.find((n) => n.from === 'lead')?.text;
+    fs.writeFileSync(spec, `# ${f.title}\n\n${idea || 'Describe the feature: problem, goals, behaviour (acceptance criteria).'}\n`);
+  }
+  if (fs.existsSync(spec)) files.push(spec);
+  if (Object.keys(f.tasks).length) {
+    const tasks = path.join(dir, 'tasks.md');
+    fs.writeFileSync(tasks, tasksText(f));
+    files.push(tasks);
+  }
+  return files;
+}
+
+function apply(project, slug) {
+  const file = path.join(featureDir(project, slug), 'tasks.md');
+  if (!fs.existsSync(file)) return null;
+  const parsed = parseTasksText(fs.readFileSync(file, 'utf8'));
+  let res, f;
+  withBoard(project, (b) => { f = feature(b, slug); res = applyTasks(f, parsed); });
+  const plan = path.join(featureDir(project, slug), 'plan.md');
+  if (fs.existsSync(plan)) fs.writeFileSync(plan, renderPlan(f));
+  return `${slug}: ${Object.keys(f.tasks).length} task(s) saved`
+    + (res.added.length ? `, added ${res.added.join(', ')}` : '') + (res.removed.length ? `, removed ${res.removed.join(', ')}` : '');
+}
+
+runMain(async () => {
+  const args = process.argv.slice(2);
+  const slug = args.find((a) => !a.startsWith('--')) || fail('usage: edit <slug> [--here|--apply|--write]');
+  const repo = mainRepo();
+  const project = path.basename(repo);
+  const f = feature(readBoard(project), slug);
+  if (['done', 'dropped'].includes(f.state)) fail(`${slug} is ${f.state}; nothing to edit`);
+
+  if (args.includes('--write')) {
+    const files = prepare(project, f);
+    return console.log(JSON.stringify({ spec: files.find((x) => x.endsWith('spec.md')) ?? null, tasks: files.find((x) => x.endsWith('tasks.md')) ?? null }));
+  }
+  if (args.includes('--apply')) return console.log(apply(project, slug) ?? `${slug} has no tasks.md`);
+
+  if (!args.includes('--here')) {
+    const space = projectSpace(repo, herdrSpaces());
+    const argv = [process.execPath, process.argv[1], slug, '--here'];
+    if (!space) return console.log(`No Herdr space found. Run it yourself:\n  ${argv.map((a) => JSON.stringify(a)).join(' ')}`);
+    const r = herdr(['do', 'tab.new', '--space', space.id, '--name', `edit · ${slug}`, '--folder', repo, '--argv', JSON.stringify(argv)]);
+    if (!r?.terminal) fail('could not open the edit tab');
+    return console.log(`editing ${slug} in its tab: save and close the editor to apply`);
+  }
+
+  const files = prepare(project, f);
+  const [cmd, ...rest] = editorArgv(loadConfig(repo));
+  const ask = readline.createInterface({ input: process.stdin, output: process.stdout });
+  for (;;) {
+    spawnSync(cmd, [...rest, ...files], { stdio: 'inherit' });
+    try {
+      console.log(apply(project, slug) ?? `${slug}: spec saved`);
+      if (!['idea', 'specced', 'planning', 'planned', 'ready', 'queued'].includes(f.state)) console.log('The crew picks this up with its next job or check.');
+      break;
+    } catch (e) {
+      if (!(e instanceof FoundryError)) throw e;
+      console.log(`\n✗ ${e.message}`);
+      if ((await ask.question('Enter: edit again · d: discard task changes › ')).trim() === 'd') { console.log('task changes discarded (spec.md kept)'); break; }
+    }
+  }
+  await ask.question('Press Enter to close.');
+  ask.close();
+});

@@ -67,8 +67,12 @@ The second one can be automated per project or feature with the merge policy (se
 
 ## Review
 
-- **Board** (`board` tab): click a ticket for its page: **Overview** (summary: changes, checks, agent review, decisions,
-  effort) and **Activity**. Buttons: **Review** · **Merge** (click twice) · **Try** · **Editor** · **Builder** · **Auto-merge**.
+- **Board** (`board` tab): click a ticket for its page: **Brief** (the spec or idea, and every task's acceptance criteria,
+  checks and files), **Overview** (summary: changes, checks, agent review, decisions, effort) and **Activity**.
+  Buttons: **Edit** · **Review** · **Merge** (click twice) · **Try** · **Editor** · **Builder** · **Auto-merge**.
+- **Edit** turns the Brief into two editors, Spec (`spec.md`) and Tasks (`tasks.md`); **Save** applies the tasks to the
+  board (a mistake shows its line and keeps your text). From a terminal: `scripts/edit <slug> --here` uses `$EDITOR`. Before a feature starts you can add and remove tasks; after, only change them,
+  and the crew picks the change up with its next job or check.
 - **Review** opens herdr-annotator in the feature's space, on its branch against the base. Comment on lines, ranges or
   whole files, then **Send review**: the builder saves it, the dispatcher runs a fix round (fix → check → re-review →
   verify) and the feature comes back to you with the builder's answers.

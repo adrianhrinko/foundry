@@ -125,3 +125,60 @@ export function appendInbox(project, entry) {
   fs.mkdirSync(projectDir(project), { recursive: true });
   fs.appendFileSync(inboxFile(project), JSON.stringify({ at: new Date().toISOString(), ...entry }) + '\n');
 }
+
+// tasks.md: the task contracts as text you can edit by hand (scripts/edit), and back.
+export const CONTRACT_KEYS = ['criteria', 'files', 'acceptance', 'wiring', 'frozen', 'depends_on'];
+export function tasksText(f) {
+  const L = [`# Tasks · ${f.title}`, '',
+    '<!-- Edit, save and close: foundry applies it. "## <id>: <title>" starts a task; under it the keys',
+    `     ${CONTRACT_KEYS.join(', ')}, each followed by "- item" lines. Remove a key to empty it. -->`];
+  for (const [id, t] of Object.entries(f.tasks)) {
+    L.push('', `## ${id}: ${t.title}`);
+    for (const k of CONTRACT_KEYS) if (t.contract[k]?.length) L.push(`${k}:`, ...t.contract[k].map((v) => `- ${v}`));
+  }
+  return L.join('\n') + '\n';
+}
+
+// Parses tasksText back to { id: { title, contract } }, in order. Throws FoundryError on anything it can't read.
+export function parseTasksText(text) {
+  const tasks = {};
+  let cur = null, key = null;
+  text.replace(/<!--[\s\S]*?-->/g, '').split('\n').forEach((raw, i) => {
+    const line = raw.trimEnd(), at = `line ${i + 1}`;
+    if (!line.trim() || /^# /.test(line)) return;
+    let m;
+    if ((m = line.match(/^##\s+([A-Za-z0-9_.-]+)\s*:\s*(.+)$/))) {
+      if (tasks[m[1]]) fail(`${at}: task ${m[1]} appears twice`);
+      cur = tasks[m[1]] = { title: m[2].trim(), contract: Object.fromEntries(CONTRACT_KEYS.map((k) => [k, []])) };
+      key = null;
+    } else if ((m = line.match(/^([a-z_]+):\s*(.*)$/))) {
+      if (!cur) fail(`${at}: "${m[1]}:" before any "## <id>: <title>"`);
+      if (!CONTRACT_KEYS.includes(m[1])) fail(`${at}: unknown key "${m[1]}" (use ${CONTRACT_KEYS.join(', ')})`);
+      key = m[1];
+      const v = m[2].trim();
+      if (v && v !== '-') cur.contract[key].push(...(key === 'depends_on' ? v.split(/[,\s]+/).filter(Boolean) : [v]));
+    } else if ((m = line.match(/^\s*-\s+(.+)$/))) {
+      if (!key) fail(`${at}: "- item" outside a key`);
+      cur.contract[key].push(m[1].trim());
+    } else fail(`${at}: can't read "${line.trim().slice(0, 60)}"`);
+  });
+  return tasks;
+}
+
+const EARLY = ['idea', 'specced', 'planning', 'planned', 'ready', 'queued'];
+// Applies parsed tasks to feature f (in place). Before the feature starts, tasks can be added, removed and
+// reordered; once it is building, only existing tasks can change.
+export function applyTasks(f, parsed) {
+  const early = EARLY.includes(f.state);
+  const ids = Object.keys(parsed);
+  if (!ids.length) fail('no tasks in the file');
+  const added = ids.filter((id) => !f.tasks[id]), removed = Object.keys(f.tasks).filter((id) => !parsed[id]);
+  if (!early && (added.length || removed.length)) fail(`${f.slug} is ${f.state}: tasks can only be changed now, not added (${added.join(', ') || '-'}) or removed (${removed.join(', ') || '-'})`);
+  const next = {};
+  for (const id of ids) {
+    next[id] = f.tasks[id] ? { ...f.tasks[id], title: parsed[id].title, contract: { ...f.tasks[id].contract, ...parsed[id].contract } } : newTask(parsed[id].title, 'queued', parsed[id].contract);
+  }
+  waves({ ...f, tasks: next });
+  f.tasks = next;
+  return { added, removed, changed: ids.filter((id) => !added.includes(id)) };
+}
