@@ -1,0 +1,13 @@
+{
+  "name": "foundry",
+  "owner": {
+    "name": "Adrian Hrinko"
+  },
+  "plugins": [
+    {
+      "name": "fy",
+      "source": "./",
+      "description": "Software factory with a human in the loop for Claude Code + Herdr."
+    }
+  ]
+}

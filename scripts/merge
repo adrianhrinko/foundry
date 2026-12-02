@@ -1,0 +1,61 @@
+#!/usr/bin/env node
+// Merge a reviewed feature into the base branch, in your main checkout. You run this (board Merge or
+// /fy:merge); agents never merge.
+//   merge <slug> [--auto]     --auto: run by the dispatcher under your [merge] policy (noted in the commit)
+// Refuses (changing nothing) when: the feature isn't in review, its worktree has uncommitted changes, your main
+// checkout isn't on the base branch, or your uncommitted changes there would be overwritten.
+// On conflicts: aborts the merge and sends the feature back to its builder to merge the base in (exit 2).
+// Success: a --no-ff merge commit whose message is the review summary; optional push (push_after_merge = true).
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync, execFileSync } from 'node:child_process';
+import { fail, git, mainRepo, loadConfig, runMain } from './lib/common.mjs';
+import { readBoard, feature } from './lib/store.mjs';
+
+const S = import.meta.dirname;
+const report = (line) => execFileSync(path.join(S, 'board'), ['report', line, '--from', process.argv.includes('--auto') ? 'dispatcher' : 'human'], { stdio: 'ignore' });
+
+runMain(() => {
+  const slug = process.argv[2] || fail('usage: merge <slug> [--auto]');
+  const auto = process.argv.includes('--auto');
+  const repo = mainRepo();
+  const project = path.basename(repo);
+  const cfg = loadConfig(repo);
+  const f = feature(readBoard(project), slug);
+  if (f.state !== 'review') fail(`${slug} is ${f.state}, not ready for review yet`);
+  const wt = f.worktree || fail(`${slug} has no worktree`);
+  if (git(['status', '--porcelain'], wt)) fail(`${slug}'s worktree has uncommitted changes (${wt}); its builder should commit first`);
+  let current = '';
+  try { current = git(['symbolic-ref', '--short', 'HEAD'], repo); } catch {}
+  if (current !== cfg.base_branch) fail(`your main checkout is on "${current || 'a detached HEAD'}", not ${cfg.base_branch}: switch to ${cfg.base_branch} first`);
+
+  const summary = execFileSync(path.join(S, 'summary'), [slug, '--write'], { encoding: 'utf8' });
+  const msg = path.join(os.tmpdir(), `foundry-merge-${slug}-${process.pid}.txt`);
+  fs.writeFileSync(msg, `${f.title} (foundry: ${slug})\n\n${summary}${auto ? '\n\nAuto-merged by foundry under the [merge] policy in .foundry.toml.' : ''}`);
+  const r = spawnSync('git', ['merge', '--no-ff', '-F', msg, f.branch], { cwd: repo, encoding: 'utf8' });
+  fs.rmSync(msg, { force: true });
+  if (r.status !== 0) {
+    const conflicted = spawnSync('git', ['diff', '--name-only', '--diff-filter=U'], { cwd: repo, encoding: 'utf8' }).stdout.trim();
+    if (conflicted) {
+      spawnSync('git', ['merge', '--abort'], { cwd: repo });
+      report(`conflict ${slug}`);
+      console.log(`conflicts with ${cfg.base_branch} in: ${conflicted.split('\n').join(', ')}. Nothing was merged; ${f.builder} merges ${cfg.base_branch} into its branch and it comes back for review.`);
+      process.exitCode = 2;
+      return;
+    }
+    if (fs.existsSync(path.join(repo, '.git', 'MERGE_HEAD'))) spawnSync('git', ['merge', '--abort'], { cwd: repo });
+    console.log(`not merged: ${(r.stderr || r.stdout).trim().split('\n').slice(0, 6).join(' / ')}`);
+    process.exitCode = 3;
+    return;
+  }
+  const sha = git(['rev-parse', '--short', 'HEAD'], repo);
+  let pushed = '';
+  if (cfg.merge.push) {
+    const p = spawnSync('git', ['push', 'origin', cfg.base_branch], { cwd: repo, encoding: 'utf8' });
+    pushed = p.status === 0 ? `, pushed to origin/${cfg.base_branch}` : ` (push failed: ${(p.stderr || '').trim().split('\n').at(-1)})`;
+  }
+  report(`merged ${slug}`);
+  if (auto) execFileSync(path.join(S, 'board'), ['note', slug, `auto-merged into ${cfg.base_branch} (${sha})`, '--from', 'dispatcher'], { stdio: 'ignore' });
+  console.log(`merged ${slug} into ${cfg.base_branch} (${sha})${pushed}. Its space and worktree close in a moment.`);
+});

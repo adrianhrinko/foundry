@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="260" viewBox="0 0 900 260" role="img" aria-label="foundry: a local software factory for Claude Code and Herdr">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1b1035"/><stop offset="0.55" stop-color="#2a1250"/><stop offset="1" stop-color="#4a1d3a"/>
+    </linearGradient>
+    <linearGradient id="fire" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ffb347"/><stop offset="0.5" stop-color="#ff6a3d"/><stop offset="1" stop-color="#ff3d7f"/>
+    </linearGradient>
+    <style>
+      .t { font: 800 64px system-ui, -apple-system, 'Segoe UI', sans-serif; fill: url(#fire); letter-spacing: -1px; }
+      .s { font: 500 19px system-ui, -apple-system, 'Segoe UI', sans-serif; fill: #e9defa; }
+      .l { font: 600 13px ui-monospace, 'SF Mono', Menlo, monospace; fill: #cbb8f0; }
+      .node { fill: #2d1b4e; stroke: #7c5cc4; stroke-width: 2; }
+      .spark { fill: url(#fire); animation: move 4.8s cubic-bezier(.6,.05,.35,.95) infinite; }
+      .glow { animation: pulse 4.8s ease-in-out infinite; transform-origin: center; transform-box: fill-box; }
+      .g1 { animation-delay: 0s } .g2 { animation-delay: .8s } .g3 { animation-delay: 1.6s }
+      .g4 { animation-delay: 2.4s } .g5 { animation-delay: 3.2s } .g6 { animation-delay: 4s }
+      @keyframes move { 0% { transform: translateX(0) } 100% { transform: translateX(650px) } }
+      @keyframes pulse { 0%, 30%, 100% { fill: #2d1b4e } 8% { fill: #ff6a3d } }
+      .ember { fill: #ffb347; opacity: .55; animation: rise 3.6s ease-in infinite; }
+      .e2 { animation-delay: 1.2s } .e3 { animation-delay: 2.4s }
+      @keyframes rise { 0% { transform: translateY(0); opacity: 0 } 20% { opacity: .7 } 100% { transform: translateY(-70px); opacity: 0 } }
+    </style>
+  </defs>
+  <rect width="900" height="260" rx="22" fill="url(#bg)"/>
+  <circle class="ember" cx="790" cy="120" r="3"/><circle class="ember e2" cx="820" cy="130" r="2"/><circle class="ember e3" cx="845" cy="118" r="2.5"/>
+  <text x="60" y="98" class="t">foundry</text>
+  <text x="62" y="132" class="s">a software factory on your machine · Claude builds, you decide</text>
+  <line x1="95" y1="200" x2="745" y2="200" stroke="#5a3f8f" stroke-width="3" stroke-dasharray="6 8"/>
+  <g>
+    <circle class="node glow g1" cx="95" cy="200" r="16"/><circle class="node glow g2" cx="225" cy="200" r="16"/>
+    <circle class="node glow g3" cx="355" cy="200" r="16"/><circle class="node glow g4" cx="485" cy="200" r="16"/>
+    <circle class="node glow g5" cx="615" cy="200" r="16"/><circle class="node glow g6" cx="745" cy="200" r="16"/>
+  </g>
+  <circle class="spark" cx="95" cy="200" r="7"/>
+  <text x="95" y="236" class="l" text-anchor="middle">idea</text><text x="225" y="236" class="l" text-anchor="middle">plan</text>
+  <text x="355" y="236" class="l" text-anchor="middle">build</text><text x="485" y="236" class="l" text-anchor="middle">check</text>
+  <text x="615" y="236" class="l" text-anchor="middle">review</text><text x="745" y="236" class="l" text-anchor="middle">you ✓</text>
+</svg>

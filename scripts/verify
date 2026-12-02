@@ -1,0 +1,63 @@
+#!/usr/bin/env node
+// Run every configured check ([checks] in .foundry.toml, in order) in a feature's worktree. No LLM.
+//   verify <slug>
+// Checks listed in [lock].checks run under the machine-wide lock [lock].name (shared with /fy:try),
+// so they never collide with an app you are running. All checks run even after a failure.
+// Writes <feature>/runs/evidence.md (+ runs/verify/<check>.log), prints one line, exits 1 on failure.
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fail, git, mainRepo, loadConfig, runMain } from './lib/common.mjs';
+import { readBoard, feature, featureDir } from './lib/store.mjs';
+import { waitLock, unlock } from './lib/lock.mjs';
+
+runMain(async () => {
+  const slug = process.argv[2] || fail('usage: verify <slug>');
+  const repo = mainRepo();
+  const project = path.basename(repo);
+  const cfg = loadConfig(repo);
+  const f = feature(readBoard(project), slug);
+  const wt = f.worktree || fail(`feature ${slug} has no worktree`);
+  const checks = Object.entries(cfg.checks);
+  if (!checks.length) fail('no [checks] configured in .foundry.toml');
+  const runs = path.join(featureDir(project, slug), 'runs');
+  fs.mkdirSync(path.join(runs, 'verify'), { recursive: true });
+  const timeout = (cfg.check_timeout_minutes || 30) * 60 * 1000;
+  const head = git(['rev-parse', '--short', 'HEAD'], wt);
+  const dirty = git(['status', '--porcelain'], wt);
+
+  const rows = [], failures = [];
+  for (const [name, cmd] of checks) {
+    const locked = cfg.lock.checks.includes(name);
+    if (locked) {
+      const ok = await waitLock(cfg.lock.name, { project, what: `verify ${slug} ${name}` }, {
+        timeoutMs: timeout,
+        onWait: (h) => process.stderr.write(`verify: waiting for lock "${cfg.lock.name}" held by ${h?.project ?? '?'} (${h?.what ?? '?'})\n`),
+      });
+      if (!ok) { rows.push([name, cmd, 'lock timeout', '-']); failures.push([name, cmd, `lock "${cfg.lock.name}" stayed busy`]); continue; }
+    }
+    const t0 = Date.now();
+    const r = spawnSync(cmd, { cwd: wt, shell: true, encoding: 'utf8', timeout, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, CI: '1' } });
+    if (locked) unlock(cfg.lock.name);
+    const secs = Math.round((Date.now() - t0) / 1000);
+    const out = `${r.stdout || ''}${r.stderr || ''}`;
+    fs.writeFileSync(path.join(runs, 'verify', `${name}.log`), out);
+    const code = r.error?.code === 'ETIMEDOUT' ? 'timeout' : r.status ?? r.signal;
+    rows.push([name, cmd, code, `${secs}s`]);
+    if (code !== 0) failures.push([name, cmd, out.split('\n').filter((l) => l.trim()).slice(-60).join('\n')]);
+  }
+
+  const result = failures.length ? 'fail' : 'pass';
+  const md = [
+    `# Verify · ${slug} @ ${head}`, '',
+    '| check | command | exit | time |', '|---|---|---|---|',
+    ...rows.map(([n, c, e, t]) => `| ${n} | \`${c}\` | ${e} | ${t} |`), '',
+    `result: ${result}`,
+  ];
+  if (dirty) md.push('', `warning: uncommitted changes in the worktree:\n${dirty}`);
+  for (const [n, c, tail] of failures) md.push('', `## ${n} failed: \`${c}\``, '```', tail, '```', `full log: ${path.join(runs, 'verify', `${n}.log`)}`);
+  const evidence = path.join(runs, 'evidence.md');
+  fs.writeFileSync(evidence, md.join('\n') + '\n');
+  console.log(`verify ${slug}: ${result} (${rows.map(([n, , e]) => `${n} ${e === 0 ? '✓' : '✗'}`).join(' ')}) → ${evidence}`);
+  if (failures.length) process.exitCode = 1;
+});

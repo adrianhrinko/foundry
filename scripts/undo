@@ -1,0 +1,29 @@
+#!/usr/bin/env node
+// Undo a merged feature: `git revert -m 1` of its merge commit on the base branch (a new commit; history stays),
+// in your main checkout. The feature goes back to Ideas with a note, so you can re-spec or re-run it.
+//   undo <slug>
+import path from 'node:path';
+import { spawnSync, execFileSync } from 'node:child_process';
+import { fail, git, mainRepo, loadConfig, runMain } from './lib/common.mjs';
+import { readBoard, feature } from './lib/store.mjs';
+
+runMain(() => {
+  const slug = process.argv[2] || fail('usage: undo <slug>');
+  const repo = mainRepo();
+  const cfg = loadConfig(repo);
+  const f = feature(readBoard(path.basename(repo)), slug);
+  if (f.state !== 'done') fail(`${slug} is ${f.state}: only merged features can be undone`);
+  let current = ''; try { current = git(['symbolic-ref', '--short', 'HEAD'], repo); } catch {}
+  if (current !== cfg.base_branch) fail(`your main checkout is on "${current}", not ${cfg.base_branch}`);
+  const sha = git(['log', cfg.base_branch, '--merges', '-1', '--format=%h', '--fixed-strings', `--grep=(foundry: ${slug})`], repo);
+  if (!sha) fail(`no merge commit for ${slug} on ${cfg.base_branch}`);
+  const r = spawnSync('git', ['revert', '-m', '1', '--no-edit', sha], { cwd: repo, encoding: 'utf8' });
+  if (r.status !== 0) {
+    spawnSync('git', ['revert', '--abort'], { cwd: repo });
+    fail(`revert of ${sha} didn't apply cleanly (later changes depend on it): nothing changed. ${(r.stderr || r.stdout).trim().split('\n')[0]}`);
+  }
+  const B = path.join(import.meta.dirname, 'board');
+  execFileSync(B, ['feature', 'set', slug, 'state=idea', 'phase=', 'builder=', 'worktree=', 'auto_merge='], { stdio: 'ignore' });
+  execFileSync(B, ['note', slug, `undone: merge ${sha} reverted by ${git(['rev-parse', '--short', 'HEAD'], repo)}`, '--from', 'human'], { stdio: 'ignore' });
+  console.log(`reverted ${slug} (merge ${sha}) on ${cfg.base_branch}; it's back in Ideas`);
+});

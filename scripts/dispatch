@@ -1,0 +1,256 @@
+#!/usr/bin/env node
+// foundry dispatcher: no LLM. Runs in the project's "dispatcher" tab, started by `crew up`.
+// Reads crew reports from ~/.foundry/<project>/inbox.jsonl and agent status from `hc events`,
+// applies lib/rules.mjs, and executes the resulting actions through the other scripts. Merges come from
+// scripts/merge (you), reported like any other event.
+// Shows its own status in Herdr (OSC 7501): blocked = something needs you, working, idle.
+import fs from 'node:fs';
+import path from 'node:path';
+import readline from 'node:readline';
+import { spawn, execFileSync } from 'node:child_process';
+import { mainRepo, loadConfig, runMain } from './lib/common.mjs';
+import { withBoard, readBoard, inboxFile, projectDir, featureDir } from './lib/store.mjs';
+import { parseReport, applyEvent, reconcile, attentionState } from './lib/rules.mjs';
+import { effort, effortLines } from './lib/usage.mjs';
+
+const S = import.meta.dirname;
+const repo = mainRepo();
+const project = path.basename(repo);
+const cfg = loadConfig(repo);
+const logFile = path.join(projectDir(project), 'dispatch.log');
+const stateFile = path.join(projectDir(project), 'dispatch.state.json');
+
+const ts = () => new Date().toTimeString().slice(0, 8);
+// Colours: one per kind of line, so the pane reads at a glance. The log file stays plain.
+const C = { dim: '\x1b[2m', reset: '\x1b[0m', bold: '\x1b[1m', red: '\x1b[31m', green: '\x1b[32m', yellow: '\x1b[33m',
+  blue: '\x1b[34m', magenta: '\x1b[35m', cyan: '\x1b[36m' };
+const MARK = { '←': C.cyan, '→': C.blue, '✓': C.green, '✗': C.red, '⚠': C.yellow + C.bold, '?': C.magenta, '·': C.dim };
+const paint = (text) => text
+  .replace(/https?:\/\/\S+/g, (u) => `${C.blue}\x1b[4m${u}\x1b[24m${C.reset}`)
+  .replace(/\b((?:builder-[\w-]+)|architect|reviewer|verify|check|merge)\b/g, `${C.magenta}$1${C.reset}`)
+  .replace(/(#\d+)/g, `${C.bold}$1${C.reset}`)
+  .replace(/\b(pass|PASS)\b/g, `${C.green}$1${C.reset}`).replace(/\b(fail|FAIL|blockers?)\b/g, `${C.red}$1${C.reset}`);
+function log(text, mark = '·') {
+  const col = MARK[mark] || '';
+  console.log(`${C.dim}${ts()}${C.reset} ${col}${mark}${C.reset} ${mark === '⚠' ? `${C.yellow}${text}${C.reset}` : paint(text)}`);
+  fs.appendFileSync(logFile, `${new Date().toISOString()} ${mark} ${text}\n`);
+}
+let shown = null;
+function status(state) {
+  if (state === shown) return;
+  shown = state;
+  process.stdout.write(`\x1b]7501;state=${state}\x1b\\`);
+}
+
+const crew = () => { try { return JSON.parse(fs.readFileSync(path.join(projectDir(project), 'crew.json'), 'utf8')); } catch { return {}; } };
+const alive = (t) => { try { return JSON.parse(execFileSync('hc', ['get', '--json', t], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })).state === 'live'; } catch { return false; } };
+function ctx() {
+  const c = crew();
+  const up = Object.fromEntries(Object.entries(c).filter(([n, v]) => n !== 'dispatcher' && v.terminal && alive(v.terminal)).map(([n]) => [n, true]));
+  return {
+    maxRounds: cfg.max_fix_rounds ?? 2,
+    maxParallel: Number(cfg.builders || 2),
+    mergePolicy: cfg.merge,
+    diffStat: (slug) => {
+      const f = readBoard(project).features[slug];
+      try {
+        const out = execFileSync('git', ['diff', '--numstat', `${cfg.base_branch}...HEAD`, '--', '.', ':(exclude)docs/foundry'], { cwd: f.worktree, encoding: 'utf8' });
+        const rows = out.trim().split('\n').filter(Boolean).map((l) => l.split('\t'));
+        return { lines: rows.reduce((n, [a, d]) => n + (Number(a) || 0) + (Number(d) || 0), 0), files: rows.map((r) => r[2]) };
+      } catch { return null; }
+    },
+    shared: { reviewer: !!up.reviewer, architect: !!up.architect },
+    head: (slug) => {
+      const wt = readBoard(project).features[slug]?.worktree;
+      try { return execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: wt, encoding: 'utf8' }).trim(); } catch { return null; }
+    },
+  };
+}
+
+function run(cmd, args) {
+  return new Promise((resolve) => {
+    const p = spawn(cmd, args, { cwd: repo, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    p.stdout.on('data', (d) => (out += d)); p.stderr.on('data', (d) => (out += d));
+    p.on('close', (code) => resolve({ code, out: out.trim() }));
+  });
+}
+
+// The last job file per agent, so a crashed agent can get it again.
+const remember = (agent, slug, file) => withBoard(project, (b) => { (b.lastjob ||= {})[agent] = { slug, file, at: new Date().toISOString() }; });
+// Job windows per feature (for effort: time, and which transcript messages belong to which feature).
+const opened = (agent, slug, kind) => withBoard(project, (b) => { const f = b.features[slug]; if (f) (f.jobs ||= []).push({ agent, kind, sent: new Date().toISOString(), done: null }); });
+const closed = (b, agent, slug) => { const j = (b.features[slug]?.jobs || []).findLast((x) => x.agent === agent && !x.done); if (j) j.done = new Date().toISOString(); };
+const timed = (agent, slug, kind, sent) => withBoard(project, (b) => { const f = b.features[slug]; if (f) (f.jobs ||= []).push({ agent, kind, sent, done: new Date().toISOString() }); });
+const saveEffort = (slug) => withBoard(project, (b) => { const f = b.features[slug]; if (f) f.effort = effortLines(effort(repo, f)); });
+
+// Actions for one feature run in order; different features run in parallel.
+const chains = new Map();
+const checking = new Set();
+const verifying = new Set();
+function execute(a) {
+  const key = a.slug || a.agent || 'global';
+  const prev = chains.get(key) || Promise.resolve();
+  const next = prev.then(() => perform(a)).catch((e) => log(`${a.do} failed: ${e.message}`, '✗'));
+  chains.set(key, next);
+}
+
+async function perform(a) {
+  switch (a.do) {
+    case 'log': return log(a.text);
+    case 'notify': return log(a.text, '⚠');
+    case 'job': {
+      const r = await run(path.join(S, 'job'), [a.role, a.kind, a.slug, '--agent', a.agent, '--write-only', ...a.args]);
+      if (r.code) return log(`job ${a.agent} ${a.kind} ${a.slug} failed: ${r.out}`, '✗');
+      const file = r.out.split('\n').at(-1);
+      remember(a.agent, a.slug, file);
+      opened(a.agent, a.slug, a.kind);
+      const sent = await run(path.join(S, 'crew'), ['job', a.agent, file]);
+      if (sent.code) return log(`${a.agent} didn't get ${a.kind} ${a.slug}: ${sent.out}`, '✗');
+      return log(`${a.agent} ← ${a.kind} ${a.slug}`, '→');
+    }
+    case 'automerge': {
+      const r = await run(path.join(S, 'merge'), [a.slug, '--auto']);
+      if (r.code === 0) return log(`${a.slug} auto-merged (${a.why}): ${r.out.split('\n').at(-1)}`, '✓');
+      return log(`${a.slug}: auto-merge skipped (${r.out.split('\n').at(-1) || 'merge refused'}); ready for your review`, '⚠');
+    }
+    case 'summary': {
+      saveEffort(a.slug);
+      const r = await run(path.join(S, 'summary'), [a.slug, '--write']);
+      return log(r.code ? `${a.slug}: summary failed: ${r.out}` : `${a.slug}: review it on the board (Review · Try · Merge) or with /fy:review ${a.slug}`, r.code ? '✗' : '⚠');
+    }
+    case 'restart': {
+      const last = readBoard(project).lastjob?.[a.agent];
+      if (!last) return log(`${a.agent}: no job to resend`, '✗');
+      const r = a.agent.startsWith('builder-')
+        ? await run(path.join(S, 'space'), ['open', a.slug, '--job', last.file])
+        : await run(path.join(S, 'crew'), ['up', '--only', a.agent]).then(async (up) => (up.code ? up : run(path.join(S, 'crew'), ['job', a.agent, last.file])));
+      return log(r.code ? `${a.agent}: restart failed: ${r.out}` : `${a.agent} restarted with ${path.basename(last.file)}`, r.code ? '✗' : '→');
+    }
+    case 'start': {
+      // worktree → build job file → the feature's own Herdr space with its builder, the job as its first message
+      const f = readBoard(project).features[a.slug];
+      if (!f.worktree) {
+        log(`${a.slug}: creating worktree`);
+        const w = await run(path.join(S, 'worktree'), ['create', a.slug]);
+        if (w.code) return handle(`blocked ${a.slug}: worktree setup failed: ${w.out.split('\n').at(-1)}`, 'dispatcher');
+      }
+      const j = await run(path.join(S, 'job'), ['builder', 'build', a.slug, '--agent', a.agent, '--write-only']);
+      if (j.code) return handle(`blocked ${a.slug}: could not write the build job: ${j.out}`, 'dispatcher');
+      remember(a.agent, a.slug, j.out.split('\n').at(-1));
+      opened(a.agent, a.slug, 'build');
+      const sp = await run(path.join(S, 'space'), ['open', a.slug, '--job', j.out.split('\n').at(-1)]);
+      if (sp.code) return handle(`blocked ${a.slug}: could not start its builder: ${sp.out}`, 'dispatcher');
+      return log(`${a.slug} → ${a.agent} (${sp.out.split('\n').at(-1).replace(/^\S+ \S+ ?/, '') || 'started'})`, '→');
+    }
+    case 'check': {
+      const id = `${a.slug}/${a.task}`;
+      if (checking.has(id)) return;
+      checking.add(id);
+      const t0 = new Date().toISOString();
+      const r = await run(path.join(S, 'check'), [a.slug, a.task]);
+      checking.delete(id);
+      timed('check', a.slug, a.task, t0);
+      const logPath = path.join(featureDir(project, a.slug), 'runs', a.task, 'check.log');
+      log(r.out.split('\n').at(-1).replace(/ → .*/, ''), r.code ? '✗' : '✓');
+      return handle(`checked ${a.slug} ${a.task} ${r.code ? 'fail' : 'pass'} ${logPath}`, 'check');
+    }
+    case 'verify': {
+      if (verifying.has(a.slug)) return;
+      verifying.add(a.slug);
+      log(`${a.slug}: verify started`);
+      const t0 = new Date().toISOString();
+      const r = await run(path.join(S, 'verify'), [a.slug]);
+      verifying.delete(a.slug);
+      timed('verify', a.slug, 'verify', t0);
+      const line = r.out.split('\n').filter((l) => l.startsWith('verify ')).at(-1) || `verify ${a.slug}: fail (verify crashed: ${r.out.slice(0, 120)})`;
+      log(line.replace(/ → .*/, ''), r.code ? '✗' : '✓');
+      return handle(`qa ${a.slug}: ${r.code ? 'fail' : 'pass'}`, 'verify');
+    }
+    case 'clear': return run(path.join(S, 'crew'), ['clear', a.agent]);
+    case 'cleanup': {
+      const sp = await run(path.join(S, 'space'), ['close', a.slug]);
+      log(sp.out.split('\n').at(-1));
+      const r = await run(path.join(S, 'worktree'), ['remove', a.slug]);
+      log(r.code ? `${a.slug}: worktree kept (${r.out})` : `${a.slug}: worktree removed`);
+      const f = readBoard(project).features[a.slug];
+      if (!r.code && f?.state === 'done' && f.branch) { // merged: the branch is in the base now
+        const d = await run('git', ['branch', '-d', f.branch]);
+        if (!d.code) log(`${a.slug}: branch ${f.branch} deleted (merged)`);
+      }
+      return;
+    }
+  }
+}
+
+// Every input goes through here, one at a time.
+let queue = Promise.resolve();
+function handle(line, from) {
+  if (line) line = line.replace(/\s*\n\s*/g, ' ').slice(0, 1000); // reports are one line
+  queue = queue.then(() => {
+    const ev = line ? parseReport(line) : null;
+    if (line && !ev) return log(`unrecognised report from ${from}: ${line}`, '?');
+    const c = ctx();
+    const members = crew();
+    const actions = withBoard(project, (b) => {
+      // agents that left the crew (crew down, merged features) no longer need attention
+      for (const k of Object.keys(b.attention || {})) if (!members[k]) delete b.attention[k];
+      if (ev?.kind === 'agent' && !members[ev.agent]) return reconcile(b, c);
+      if (ev?.slug && members[from]) closed(b, from, ev.slug); // the agent reported: its job window ends
+      return [...(ev ? applyEvent(b, ev, c) : []), ...reconcile(b, c)];
+    });
+    if (ev && ev.kind !== 'agent') log(`${from}: ${line}`, '←');
+    actions.forEach(execute);
+    status(attentionState(readBoard(project)));
+  }).catch((e) => log(`error: ${e.message}`, '✗'));
+  return queue;
+}
+
+// Inbox: tail from the last processed offset, so restarts neither lose nor repeat reports.
+let offset = (() => { try { return JSON.parse(fs.readFileSync(stateFile, 'utf8')).offset; } catch { return 0; } })();
+function readInbox() {
+  const file = inboxFile(project);
+  if (!fs.existsSync(file)) return;
+  const size = fs.statSync(file).size;
+  if (size < offset) offset = 0;
+  if (size === offset) return;
+  const fd = fs.openSync(file, 'r');
+  const buf = Buffer.alloc(size - offset);
+  fs.readSync(fd, buf, 0, buf.length, offset);
+  fs.closeSync(fd);
+  const text = buf.toString('utf8');
+  const end = text.lastIndexOf('\n') + 1;
+  offset += Buffer.byteLength(text.slice(0, end));
+  fs.writeFileSync(stateFile, JSON.stringify({ offset }));
+  for (const l of text.slice(0, end).split('\n').filter(Boolean)) {
+    try { const e = JSON.parse(l); handle(e.line, e.from); } catch { log(`bad inbox line: ${l}`, '?'); }
+  }
+}
+
+// Crew status from hc events.
+function followEvents() {
+  const p = spawn('hc', ['events', '--json', '--label', `foundry.project=${project}`], { stdio: ['ignore', 'pipe', 'ignore'] });
+  readline.createInterface({ input: p.stdout }).on('line', (l) => {
+    let m; try { m = JSON.parse(l); } catch { return; }
+    const e = m.params;
+    if (!e?.terminal) return;
+    const agent = Object.entries(crew()).find(([, v]) => v.terminal === e.terminal)?.[0];
+    if (!agent || agent === 'dispatcher') return;
+    if (e.type === 'status') handle(`agent ${agent} ${e.data?.status?.state || 'idle'}`, 'hc');
+    if (e.type === 'finished') handle(`agent ${agent} exited`, 'hc');
+  });
+  p.on('close', () => { log('hc events stopped; reconnecting in 5 s', '✗'); setTimeout(followEvents, 5000); });
+}
+
+runMain(() => {
+  log(`dispatcher for ${project} · inbox ${inboxFile(project)}`);
+  for (const f of Object.values(readBoard(project).features).filter((x) => x.state === 'review')) {
+    log(`in review: ${f.title} · /fy:review ${f.slug} · /fy:merge ${f.slug}`, '⚠');
+  }
+  status('idle');
+  readInbox();
+  handle(null, 'start'); // reconcile whatever the board says is due
+  fs.watchFile(inboxFile(project), { interval: 1000 }, readInbox);
+  followEvents();
+  setInterval(() => handle(null, 'tick'), 30_000);
+});

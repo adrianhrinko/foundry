@@ -1,0 +1,45 @@
+#!/usr/bin/env node
+// Review a feature in herdr-annotator (https://github.com/jakub-tucek/herdr-annotator, MIT; installed by
+// scripts/annotator). Opens its full review tab in the feature's own Herdr space: the branch against the base,
+// with "Send review" aimed at the feature's builder, which turns it into a normal fix round.
+//   review <slug>            open (or focus) the review tab
+//   review <slug> --editor   open the worktree in your editor instead ([review] editor in .foundry.toml, else cursor/code/zed)
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { fail, mainRepo, loadConfig, runMain } from './lib/common.mjs';
+import { readBoard, feature, projectDir } from './lib/store.mjs';
+import { herdr, herdrSpaces, spaceByFolder } from './lib/agents.mjs';
+
+const has = (cmd) => spawnSync('sh', ['-c', `command -v ${cmd}`], { stdio: 'ignore' }).status === 0;
+
+runMain(() => {
+  const args = process.argv.slice(2);
+  const slug = args.find((a) => !a.startsWith('--')) || fail('usage: review <slug> [--editor]');
+  const repo = mainRepo();
+  const project = path.basename(repo);
+  const cfg = loadConfig(repo);
+  const f = feature(readBoard(project), slug);
+  if (!f.worktree) fail(`${slug} has no worktree`);
+
+  if (args.includes('--editor')) {
+    const editor = cfg.review?.editor || ['cursor', 'code', 'zed'].find(has) || fail('no editor found: set [review] editor = "<command>" in .foundry.toml');
+    spawn(editor, [f.worktree], { detached: true, stdio: 'ignore' }).unref();
+    return console.log(`opened ${f.worktree} in ${editor}`);
+  }
+
+  if (!fs.existsSync(path.join(os.homedir(), '.local', 'bin', 'herdr-annotator'))) fail('herdr-annotator is not installed: run /fy:setup (or scripts/annotator install)');
+  const spaces = herdrSpaces();
+  const space = spaceByFolder(f.worktree, spaces) || fail(`no Herdr space for ${f.slug} (is its builder running? /fy:up)`);
+  const existing = space.tabs.find((tb) => tb.name === 'Review');
+  if (existing) { herdr(['do', 'tab.select', '--id', existing.id]); return console.log(`review focused in ${space.name}`); }
+  const crew = JSON.parse(fs.readFileSync(path.join(projectDir(project), 'crew.json'), 'utf8'));
+  const builder = crew[f.builder]?.terminal;
+  const builderTab = builder && space.tabs.find((tb) => tb.terminals.some((x) => x.terminal === builder));
+  const props = { presentation: 'full', space: space.id, tab: builderTab?.id ?? null, source_target: builder ?? null, base_explicit: true,
+    scope: { repo: f.worktree, machine: null, comparison: { mode: 'branch', base: cfg.base_branch } } };
+  const r = herdr(['do', 'tab.new', JSON.stringify({ name: 'Review', space: space.id, mod: 'annotator', props })]);
+  if (!r?.tab) fail('could not open the review tab');
+  console.log(`review opened in ${space.name}: pick "Branch" once if it shows Uncommitted; Send review goes to ${f.builder}`);
+});

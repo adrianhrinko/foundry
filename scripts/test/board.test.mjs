@@ -1,0 +1,87 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+const BOARD = path.join(import.meta.dirname, '..', 'board');
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'foundry-board-'));
+const run = (...args) => {
+  const r = spawnSync(BOARD, [...args, '--project', 'demo'], { encoding: 'utf8', env: { ...process.env, FOUNDRY_HOME: home } });
+  return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() };
+};
+const read = () => JSON.parse(fs.readFileSync(path.join(home, 'demo', 'board.json'), 'utf8'));
+
+test('init, add feature and tasks, update, show', () => {
+  assert.equal(run('init').code, 0);
+  assert.equal(run('feature', 'add', 'date-fmt', '--title', 'Friendly dates', '--lane', 'quick', '--state', 'ready').code, 0);
+  assert.ok(fs.existsSync(path.join(home, 'demo', 'features', 'date-fmt', 'runs')));
+  assert.equal(run('task', 'add', 'date-fmt', 'T1', '--title', 'formatDate').code, 0);
+  assert.equal(run('task', 'set', 'date-fmt', 'T1', 'state=fixing', 'round=1').code, 0);
+  assert.equal(run('feature', 'set', 'date-fmt', 'state=building', 'pr=43').code, 0);
+  assert.equal(run('note', 'date-fmt', 'check failed', '--from', 'builder').code, 0);
+
+  const f = read().features['date-fmt'];
+  assert.equal(f.state, 'building');
+  assert.equal(f.tasks.T1.round, 1);
+  assert.equal(f.notes[0].from, 'builder');
+
+  const show = run('show').out;
+  assert.match(show, /date-fmt · quick · building · 0\/1/);
+  assert.match(show, /T1 ↺ fixing r1/);
+  assert.match(show, /last: \[builder\] check failed/);
+});
+
+test('rejects bad input without touching the board', () => {
+  const before = fs.readFileSync(path.join(home, 'demo', 'board.json'), 'utf8');
+  assert.notEqual(run('feature', 'set', 'date-fmt', 'state=nope').code, 0);
+  assert.notEqual(run('task', 'set', 'date-fmt', 'T1', 'colour=red').code, 0);
+  assert.notEqual(run('feature', 'add', 'Bad Slug', '--title', 'x').code, 0);
+  assert.notEqual(run('feature', 'add', 'date-fmt', '--title', 'dup').code, 0);
+  assert.equal(fs.readFileSync(path.join(home, 'demo', 'board.json'), 'utf8'), before);
+});
+
+test('parallel writers do not lose updates', async () => {
+  run('feature', 'add', 'race', '--title', 'race');
+  const jobs = Array.from({ length: 12 }, (_, i) => new Promise((resolve) => {
+    const p = spawnSync(BOARD, ['task', 'add', 'race', `T${i}`, '--title', `t${i}`, '--project', 'demo'], { env: { ...process.env, FOUNDRY_HOME: home } });
+    resolve(p.status);
+  }));
+  await Promise.all(jobs);
+  // spawnSync is sequential; run a real parallel burst too
+  const { spawn } = await import('node:child_process');
+  await Promise.all(Array.from({ length: 12 }, (_, i) => new Promise((resolve) => {
+    spawn(BOARD, ['note', 'race', `n${i}`, '--project', 'demo'], { env: { ...process.env, FOUNDRY_HOME: home } }).on('exit', resolve);
+  })));
+  const f = read().features.race;
+  assert.equal(Object.keys(f.tasks).length, 12);
+  assert.equal(f.notes.length, 12);
+});
+
+test('waves, cycles, plan render, decisions, report inbox', () => {
+  run('feature', 'add', 'imp', '--title', 'Import');
+  const c = (o) => JSON.stringify(o);
+  assert.equal(run('task', 'add', 'imp', 'T1', '--title', 'parser', '--contract', c({ files: ['p.ts'], acceptance: ['t1'] })).code, 0);
+  assert.equal(run('task', 'add', 'imp', 'T3', '--title', 'ui', '--contract', c({ files: ['ui.tsx'] })).code, 0);
+  assert.equal(run('task', 'add', 'imp', 'T2', '--title', 'fn', '--contract', c({ depends_on: ['T1'] })).code, 0);
+  assert.equal(run('task', 'add', 'imp', 'T4', '--title', 'wire', '--contract', c({ depends_on: ['T2', 'T3'] })).code, 0);
+  assert.equal(run('waves', 'imp').out, 'wave 1: T1 T3\nwave 2: T2\nwave 3: T4');
+  const bad = run('task', 'add', 'imp', 'T5', '--title', 'x', '--contract', c({ depends_on: ['T9'] }));
+  assert.match(bad.err, /unknown task T9/);
+  assert.equal(read().features.imp.tasks.T5, undefined, 'rejected task not saved');
+
+  const plan = run('plan', 'imp').out;
+  assert.match(fs.readFileSync(plan, 'utf8'), /wave 1: T1, T3[\s\S]*## T2 · fn\n- depends on: T1/);
+
+  run('decision', 'imp', 'T2 acceptance corrected', '--from', 'architect');
+  assert.equal(read().features.imp.decisions[0].from, 'architect');
+
+  assert.equal(run('report', 'done imp T1 abc123', '--from', 'builder-1').code, 0);
+  const inbox = fs.readFileSync(path.join(home, 'demo', 'inbox.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+  assert.deepEqual([inbox.at(-1).from, inbox.at(-1).line], ['builder-1', 'done imp T1 abc123']);
+
+  assert.equal(run('feature', 'set', 'imp', 'phase=verify', 'builder=builder-1', 'round=1').code, 0);
+  assert.notEqual(run('feature', 'set', 'imp', 'phase=bogus').code, 0);
+  assert.match(run('show', 'imp').out, /imp · standard · idea · builder-1 · 0\/4/);
+});

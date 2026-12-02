@@ -1,0 +1,127 @@
+// Board store: ~/.foundry/<project>/{board.json, inbox.jsonl}. Shared by the board CLI and the dispatcher.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fail, foundryHome } from './common.mjs';
+
+export const FEATURE_STATES = ['idea', 'specced', 'planning', 'planned', 'ready', 'queued', 'building', 'review', 'done', 'needs-you', 'dropped'];
+export const TASK_STATES = ['queued', 'building', 'checking', 'done', 'fixing', 'disputed', 'escalated', 'needs-you'];
+export const PHASES = ['build', 'verify', 'fixing', 'shipped', 'sync'];
+export const LANES = ['quick', 'standard', 'full'];
+export const FEATURE_KEYS = ['title', 'lane', 'state', 'branch', 'pr', 'worktree', 'builder', 'phase', 'round', 'queued_at', 'verify_sha', 'learn', 'auto_merge'];
+export const TASK_KEYS = ['title', 'state', 'round', 'note', 'agent'];
+const NUMERIC = ['round', 'pr'];
+
+export const projectDir = (project) => path.join(foundryHome(), project);
+export const boardFile = (project) => path.join(projectDir(project), 'board.json');
+export const inboxFile = (project) => path.join(projectDir(project), 'inbox.jsonl');
+export const featureDir = (project, slug) => path.join(projectDir(project), 'features', slug);
+
+export function newBoard(project, repo) { return { project, repo, features: {}, agents: {} }; }
+
+export function newFeature(slug, title, lane = 'standard', state = 'idea') {
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(slug)) fail('slug must be lowercase letters, digits and dashes');
+  if (!LANES.includes(lane)) fail(`lane must be one of ${LANES.join(', ')}`);
+  checkState(state, FEATURE_STATES);
+  return { slug, title, lane, state, branch: null, pr: null, worktree: null, created: new Date().toISOString(),
+    queued_at: null, builder: null, phase: null, round: 0, verify_sha: null, review: null, qa: null,
+    tasks: {}, notes: [], decisions: [] };
+}
+
+export function newTask(title, state = 'queued', contract = {}) {
+  checkState(state, TASK_STATES);
+  const c = { files: [], acceptance: [], wiring: [], frozen: [], depends_on: [], ...contract };
+  for (const k of Object.keys(c)) if (!Array.isArray(c[k])) fail(`contract.${k} must be an array`);
+  return { title, state, round: 0, note: null, agent: null, contract: c };
+}
+
+export function checkState(s, allowed) { if (!allowed.includes(s)) fail(`state "${s}" not in ${allowed.join(', ')}`); }
+
+export function readBoard(project) {
+  const file = boardFile(project);
+  if (!fs.existsSync(file)) fail(`no board for ${project} (run: board init)`);
+  const b = JSON.parse(fs.readFileSync(file, 'utf8'));
+  b.agents ||= {};
+  for (const f of Object.values(b.features)) {
+    f.decisions ||= []; f.round ||= 0;
+    for (const t of Object.values(f.tasks)) t.contract = { files: [], acceptance: [], wiring: [], frozen: [], depends_on: [], ...t.contract };
+  }
+  return b;
+}
+
+export function writeBoard(project, b) {
+  b.updated = new Date().toISOString();
+  const file = boardFile(project);
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(b, null, 2) + '\n');
+  fs.renameSync(tmp, file);
+}
+
+// Read-modify-write under a lock directory; stale locks (> 10 s) are taken over. Returns fn's result.
+export function withBoard(project, fn) {
+  const lock = `${boardFile(project)}.lock`;
+  const start = Date.now();
+  for (;;) {
+    try { fs.mkdirSync(lock); break; } catch {
+      try { if (Date.now() - fs.statSync(lock).mtimeMs > 10000) { fs.rmSync(lock, { recursive: true, force: true }); continue; } } catch {}
+      if (Date.now() - start > 15000) fail('board is locked');
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+  try { const b = readBoard(project); const r = fn(b); writeBoard(project, b); return r; }
+  finally { fs.rmSync(lock, { recursive: true, force: true }); }
+}
+
+export const feature = (b, slug) => b.features[slug] || fail(`no feature ${slug}`);
+export const task = (f, id) => f.tasks[id] || fail(`no task ${id} in ${f.slug}`);
+
+export function assign(target, pairs, keys, states) {
+  for (const p of pairs) {
+    const i = p.indexOf('=');
+    if (i < 1) fail(`expected key=value, got "${p}"`);
+    const k = p.slice(0, i), v = p.slice(i + 1);
+    if (!keys.includes(k)) fail(`unknown key "${k}" (${keys.join(', ')})`);
+    if (k === 'state') checkState(v, states);
+    if (k === 'phase' && v && !PHASES.includes(v)) fail(`phase must be one of ${PHASES.join(', ')}`);
+    if (k === 'lane' && !LANES.includes(v)) fail(`lane must be one of ${LANES.join(', ')}`);
+    target[k] = v === '' ? null : NUMERIC.includes(k) ? Number(v) : v;
+  }
+}
+
+// Tasks in dependency waves: each wave's tasks have all deps in earlier waves.
+export function waves(f) {
+  const ids = Object.keys(f.tasks);
+  for (const id of ids) for (const d of f.tasks[id].contract.depends_on) if (!f.tasks[d]) fail(`${id} depends on unknown task ${d}`);
+  const out = [], placed = new Set();
+  while (placed.size < ids.length) {
+    const wave = ids.filter((id) => !placed.has(id) && f.tasks[id].contract.depends_on.every((d) => placed.has(d)));
+    if (!wave.length) fail(`dependency cycle among ${ids.filter((id) => !placed.has(id)).join(', ')}`);
+    wave.forEach((id) => placed.add(id));
+    out.push(wave);
+  }
+  return out;
+}
+
+// Tasks in the same wave that share files must not run in parallel.
+export function overlaps(f, a, b) {
+  const fa = f.tasks[a].contract.files, fb = f.tasks[b].contract.files;
+  return fa.some((x) => fb.some((y) => x === y || x.startsWith(y.replace(/\/?$/, '/')) || y.startsWith(x.replace(/\/?$/, '/'))));
+}
+
+export function renderPlan(f) {
+  const L = [`# Plan · ${f.title}`, '', `lane: ${f.lane} · tasks: ${Object.keys(f.tasks).length}`, ''];
+  waves(f).forEach((w, i) => L.push(`wave ${i + 1}: ${w.join(', ')}`));
+  for (const [id, t] of Object.entries(f.tasks)) {
+    const c = t.contract;
+    L.push('', `## ${id} · ${t.title}`);
+    if (c.depends_on.length) L.push(`- depends on: ${c.depends_on.join(', ')}`);
+    L.push(`- files: ${c.files.join(', ') || '-'}`, `- acceptance: ${c.acceptance.map((a) => `\`${a}\``).join(', ') || '-'}`);
+    if (c.wiring.length) L.push(`- wiring: ${c.wiring.join(', ')}`);
+    if (c.frozen.length) L.push(`- frozen: ${c.frozen.join(', ')}`);
+  }
+  return L.join('\n') + '\n';
+}
+
+export function appendInbox(project, entry) {
+  fs.mkdirSync(projectDir(project), { recursive: true });
+  fs.appendFileSync(inboxFile(project), JSON.stringify({ at: new Date().toISOString(), ...entry }) + '\n');
+}

@@ -1,0 +1,55 @@
+#!/usr/bin/env node
+// foundry worktrees for features.
+//   worktree create <slug>   branch foundry/<slug> from base_branch at
+//                            ~/.herdr/worktrees/<repo>/foundry-<slug>, runs worktree_setup
+//                            (env ROOT = main checkout), records branch + worktree on the board
+//   worktree remove <slug>   removes the worktree (refuses if it has uncommitted changes); keeps the branch
+//   worktree path <slug>
+import fs from 'node:fs';
+import path from 'node:path';
+import { execSync, execFileSync } from 'node:child_process';
+import { fail, git, mainRepo, loadConfig, worktreesHome, foundryHome, runMain } from './lib/common.mjs';
+
+const BOARD = path.join(import.meta.dirname, 'board');
+
+runMain(() => {
+  const [cmd, slug] = process.argv.slice(2);
+  if (!['create', 'remove', 'path'].includes(cmd) || !slug) fail('usage: worktree create|remove|path <slug>');
+  const repo = mainRepo();
+  const name = path.basename(repo);
+  const dir = path.join(worktreesHome(), name, `foundry-${slug}`);
+  const branch = `foundry/${slug}`;
+
+  if (cmd === 'path') return console.log(dir);
+
+  if (cmd === 'remove') {
+    if (!fs.existsSync(dir)) return console.log(`no worktree at ${dir}`);
+    if (git(['status', '--porcelain'], dir)) fail(`${dir} has uncommitted changes; not removing`);
+    git(['worktree', 'remove', dir], repo);
+    execFileSync(BOARD, ['feature', 'set', slug, 'worktree=', '--project', name], { stdio: 'inherit' });
+    return console.log(`removed ${dir} (branch ${branch} kept)`);
+  }
+
+  if (fs.existsSync(dir)) fail(`${dir} already exists`);
+  const cfg = loadConfig(repo);
+  const exists = git(['branch', '--list', branch], repo);
+  fs.mkdirSync(path.dirname(dir), { recursive: true });
+  git(exists ? ['worktree', 'add', dir, branch] : ['worktree', 'add', '-b', branch, dir, cfg.base_branch], repo);
+  for (const step of cfg.worktree_setup) {
+    process.stderr.write(`setup: ${step}\n`);
+    try { execSync(step, { cwd: dir, stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, ROOT: repo } }); }
+    catch { fail(`worktree_setup step failed: ${step} (worktree left at ${dir})`); }
+  }
+  // The approved spec and plan travel with the branch, so they are part of the merge.
+  const fdir = path.join(foundryHome(), name, 'features', slug);
+  const docs = ['spec.md', 'plan.md', 'adr.md'].filter((d) => fs.existsSync(path.join(fdir, d)));
+  if (docs.length && !exists) {
+    const dest = path.join(dir, 'docs', 'foundry', slug);
+    fs.mkdirSync(dest, { recursive: true });
+    for (const d of docs) fs.copyFileSync(path.join(fdir, d), path.join(dest, d));
+    git(['add', path.join('docs', 'foundry', slug)], dir);
+    git(['commit', '-q', '-m', `foundry ${slug}: spec and plan`], dir);
+  }
+  execFileSync(BOARD, ['feature', 'set', slug, `branch=${branch}`, `worktree=${dir}`, '--project', name], { stdio: 'inherit' });
+  console.log(dir);
+});

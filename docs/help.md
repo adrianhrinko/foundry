@@ -1,0 +1,124 @@
+# foundry: help
+
+A software factory with you in the loop, on your machine. You decide **what** to build and **what** gets merged;
+a crew of Claude agents in Herdr builds, checks and reviews it in between.
+
+## The process
+
+```
+ PREPARE (any session, any time; no crew needed)
+ ┌──────────────┐    ┌──────────────────┐    ┌──────────────────────┐
+ │ /fy:new │ ─▶ │ /fy:spec    │ ─▶ │ /fy:plan        │ ─▶  READY
+ │  idea        │    │  interview → you │    │  architect → you     │     (quick: /fy:new --quick
+ └──────────────┘    │  approve spec    │    │  approve tasks       │      = one contract, one "y")
+                     └──────────────────┘    └──────────────────────┘
+                                                     │  /fy:run   (or /fy:go = all of the above in one go)
+                                                     ▼
+ EXECUTE (the crew, by itself)                     QUEUED ── waits for a free slot (builders = N)
+ ┌──────────────────────────────────────────────────────────────────────────────────────────┐
+ │ feature space in Herdr (its worktree): builder builds task by task, test first, commits  │
+ │      ▼                                                                                   │
+ │ check (script, per task) ─fail─▶ fix round (max 2) ─▶ architect ─▶ you (needs-you)       │
+ │      ▼ pass                                                                              │
+ │ reviewer (basic for quick, deep for standard/full)  ∥  verify (all [checks], build)      │
+ │      ▼ approve + green                     ─blockers/red─▶ fix round ─▶ back to review   │
+ │ summary written ─▶ merge policy allows it? ──yes──▶ AUTO-MERGE ─────────────┐            │
+ └──────────────────────────────────────────────────│no───────────────────────┼────────────┘
+                                                    ▼                          │
+ REVIEW (you)                                   IN REVIEW                      │
+   board → feature → Review (annotator: comment lines, ranges, files)          │
+     ├── Send review ─▶ builder ─▶ fix round ─▶ checks ─▶ re-review ─▶ IN REVIEW
+     ├── Try (the app from that branch)  ·  Editor                             │
+     └── Merge ─────────────────────────────────────────────────────────────────┤
+                                                                                ▼
+ DONE: merged into the base branch · space, worktree and branch removed · other features sync ·
+       next queued feature starts · lessons → learnings.md (if it needed fixes) · /fy:undo to revert
+```
+
+Two human gates, both yours: **what to build** (contract or spec + plan) and **what was built** (review + merge).
+The second one can be automated per project or feature with the merge policy (see Settings).
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| **Setup and crew** | |
+| `/fy:setup` | Once per repo: detects your stack, writes `.foundry.toml`, offers herdr-annotator, starts the crew. |
+| `/fy:up` | Starts what's missing: dispatcher, architect, reviewer, builders of features in progress; opens the board; names your tab `lead`. Running it again changes nothing. |
+| `/fy:down` | Stops the crew (asks first if features are in progress). Worktrees and the board stay. |
+| `/fy:status` | Board, crew and the last dispatcher lines, in a few lines. |
+| `/fy:config [key [value]]` | Shows or changes a setting in `.foundry.toml` (e.g. `merge.auto quick`). |
+| **Prepare** | |
+| `/fy:new [--quick] [--auto-merge] <idea>` | Adds an idea to the backlog. `--quick`: agree a one-task contract now, ready at once. |
+| `/fy:spec <slug>` | Interviews you (questions with recommended answers, until done or "enough"), writes the spec, asks you to approve. |
+| `/fy:plan <slug>` | The architect splits the spec into tasks with dependencies; you approve or edit; the feature is ready. |
+| **Run** | |
+| `/fy:run <slug>… [--auto-merge \| --review]` | Queues ready features (warns about file overlaps). The dispatcher starts each in its own Herdr space. |
+| `/fy:go <change>` | Shortcut: triage → new (+ spec + plan if needed) → run. |
+| **Review and merge** | |
+| `/fy:review <slug> [--editor]` | Summary in chat + the annotator review tab in the feature's space (or the worktree in your editor). |
+| `/fy:try [slug\|main] \| stop` | Runs the app (`[app] run`) in a visible tab: from a feature's branch or your main checkout. |
+| `/fy:merge <slug>` | Merges into the base branch in your main checkout (refuses safely on conflicts or your own changes in the way). |
+| `/fy:undo <slug>` | Reverts a merged feature with a new commit and puts it back in Ideas. |
+| **When something needs you** | |
+| `/fy:decide [slug]` | Shows what was escalated to you, with options; turns your choice into the next step. |
+| `/fy:learn [slug]` | Shows `learnings.md`, or queues the architect to learn from a feature. |
+| `/fy:help [topic]` | This page (topics: process, commands, review, settings, crew, files, trouble). |
+
+## Review
+
+- **Board** (`board` tab): click a ticket for its page: **Overview** (summary: changes, checks, agent review, decisions,
+  effort) and **Activity**. Buttons: **Review** · **Merge** (click twice) · **Try** · **Editor** · **Builder** · **Auto-merge**.
+- **Review** opens herdr-annotator in the feature's space, on its branch against the base. Comment on lines, ranges or
+  whole files, then **Send review**: the builder saves it, the dispatcher runs a fix round (fix → check → re-review →
+  verify) and the feature comes back to you with the builder's answers.
+- **Agent review** comes first, always: basic (quick lane) or deep (spec + correctness, readability, architecture,
+  security, performance; specialists only where the diff is risky). Labels: critical · required · optional · nit · fyi.
+
+## Settings (`.foundry.toml`, change with `/fy:config`)
+
+| Key | Meaning |
+|---|---|
+| `base_branch` | The branch features start from and merge into. |
+| `builders` | Features in progress at once (each gets its own builder and Herdr space). |
+| `max_fix_rounds` | Automatic fix rounds before the architect (then you) is asked. |
+| `worktree_setup` | Commands run in each new worktree (copy env files from `$ROOT`, install deps). |
+| `[checks]` | Commands verify runs, in order, for every feature (build included). |
+| `[app] run`, `ready` | Your dev command for `/fy:try`; agents never run the app. |
+| `[lock] name`, `checks` | Machine-wide lock for fixed ports/emulators, shared by `try` and the listed checks. |
+| `[review] depth`, `editor` | `auto` (by lane) · `basic` · `deep`; editor for "Editor". |
+| `[merge] auto` | `never` (default) · `quick` · `always`: which features may merge without your review. |
+| `[merge] max_lines`, `review_paths`, `push` | Guardrails for auto-merge (size, sensitive paths); push the base branch after merges. |
+
+Auto-merge happens only when: the agent review approves, all checks pass, no agent decisions or disputes, ≤ 1 fix round,
+≤ `max_lines`, nothing in `review_paths` touched. Otherwise the feature waits for you, with the reason.
+
+## The crew
+
+| Who | What | Where |
+|---|---|---|
+| **lead** | your Claude session with these commands | your tab, named `lead` |
+| **dispatcher** | no-LLM script: routes reports, runs checks/verify, sends jobs, merges by policy, flags you (shows *blocked*) | `dispatcher` tab |
+| **architect** | plans tasks; first stop for disputes and stuck features; writes learnings | `architect` tab |
+| **reviewer** | reviews every feature before you see it | `reviewer` tab |
+| **builder-&lt;slug&gt;** | builds one feature, commits locally, never pushes or merges | the feature's own space |
+
+Agents ask you before anything outside the repo, irreversible, or security-related (Herdr shows them *blocked*).
+
+## Files
+
+- `.foundry.toml` (in your repo): settings.
+- `~/.foundry/<project>/`: `board.json` (backlog and state), `crew.json`, `dispatch.log`, `learnings.md`,
+  `features/<slug>/` (spec, plan, jobs, runs: check logs, review, evidence, summary, your reviews and the answers).
+- `~/.herdr/worktrees/<repo>/foundry-<slug>`: each feature's worktree (removed after merge).
+- `docs/foundry/<slug>/` on the feature branch: its spec and plan, merged with it.
+
+## Trouble
+
+| Symptom | Do |
+|---|---|
+| Dispatcher shows *blocked* / board says "needs you" | `/fy:decide`, or answer the agent's prompt in its tab. |
+| Merge refused | Commit or stash your own changes in the main checkout, or switch it to the base branch; conflicts go back to the builder. |
+| An agent tab is gone | `/fy:up` (restarts it; builders get their last job again). |
+| Review button says annotator missing | `/fy:setup` (installs it; needs Rust: `brew install rust`). |
+| Something odd | `/fy:status`, then `~/.foundry/<project>/dispatch.log`. |

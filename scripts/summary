@@ -1,0 +1,67 @@
+#!/usr/bin/env node
+// The review summary for a feature, from the board and its run files: what you read before merging, and the
+// body of the merge commit.
+//   summary <slug>            print it
+//   summary <slug> --write    also save it to <feature>/runs/summary.md
+import fs from 'node:fs';
+import path from 'node:path';
+import { fail, mainRepo, loadBoard, foundryHome, runMain } from './lib/common.mjs';
+import { effort, effortLines } from './lib/usage.mjs';
+
+const firstLine = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n')[0] : null);
+
+runMain(() => {
+  const slug = process.argv[2] || fail('usage: summary <slug> [--write]');
+  const project = path.basename(mainRepo());
+  const f = loadBoard(project).features[slug] || fail(`no feature ${slug}`);
+  const fdir = path.join(foundryHome(), project, 'features', slug);
+  const runs = path.join(fdir, 'runs');
+  const out = [];
+
+  out.push(`## ${f.title}`, '');
+  const spec = path.join(fdir, 'spec.md');
+  if (fs.existsSync(spec)) out.push(`Spec: \`docs/foundry/${slug}/spec.md\``, '');
+
+  out.push('### Tasks', '| task | what | check |', '|---|---|---|');
+  for (const [id, t] of Object.entries(f.tasks)) {
+    const check = firstLine(path.join(runs, id, 'check.log'));
+    out.push(`| ${id} | ${t.title} | ${check ? (check.includes(': PASS') ? '✅ ' : '❌ ') + check.replace(/^check \S+: /, '') : '—'} |`);
+  }
+
+  const evidence = path.join(runs, 'evidence.md');
+  if (fs.existsSync(evidence)) {
+    const text = fs.readFileSync(evidence, 'utf8');
+    const table = text.split('\n').filter((l) => l.startsWith('|')).join('\n');
+    const result = text.match(/^result:\s*(\S+)/m)?.[1] || 'unknown';
+    out.push('', `### Checks: ${result}`, table);
+    const app = text.split(/^## app\s*$/m)[1]?.trim();
+    if (app) out.push('', `App: ${app.split('\n').slice(0, 6).join(' ')}`);
+  }
+
+  const review = path.join(runs, 'review.md');
+  if (fs.existsSync(review)) {
+    const text = fs.readFileSync(review, 'utf8');
+    const verdict = text.match(/^verdict:\s*(\S+)/m)?.[1] || 'unknown';
+    const open = text.split('\n').filter((l) => /^- \[(optional|nit|fyi|should)\]/.test(l)); // should: old format
+    out.push('', `### Agent review: ${verdict}`);
+    const summary = text.match(/^summary:\s*([\s\S]*)$/m)?.[1]?.trim();
+    if (summary) out.push(summary);
+    for (const k of ['done well', 'verification']) {
+      const v = text.match(new RegExp(`^${k}:\\s*(.+)$`, 'm'))?.[1]?.trim();
+      if (v) out.push('', `**${k[0].toUpperCase() + k.slice(1)}:** ${v}`);
+    }
+    if (open.length) out.push('', '<details><summary>Not fixed (optional/nit/fyi)</summary>', '', ...open, '', '</details>');
+  }
+
+  const e = effortLines(effort(mainRepo(), f));
+  out.push('', '### Effort', ...e.map((l) => `- ${l}`));
+
+  if ((f.decisions || []).length) {
+    out.push('', '### Decisions made by agents', ...f.decisions.map((d) => `- **${d.from}**: ${d.text}`));
+  }
+
+  out.push('', '---', `foundry \`${slug}\` · ${f.lane} lane · branch ${f.branch} · you review and merge; agents never merge.`);
+  const text = out.join('\n');
+  if (process.argv.includes('--write')) fs.writeFileSync(path.join(runs, 'summary.md'), text + '\n');
+  console.log(text);
+});

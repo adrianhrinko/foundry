@@ -1,0 +1,118 @@
+#!/usr/bin/env node
+// The shared crew of one project, one tab each in the project's space: dispatcher (script), architect, reviewer.
+// Builders are per feature, in each feature's own space (scripts/space). Checks are scripts; the app is yours (try).
+//   crew up [--only a,b]     start what's missing, reopen builders of features in progress, name your tab "lead",
+//                            open the board. Idempotent: when everything runs, it changes nothing.
+//   crew down [--only a,b]   stop (default: everything, builders included; worktrees and the board stay)
+//   crew ls                  agent → terminal, status
+//   crew job <agent> <file>  send "job <file>"; the file says how to report
+//   crew send <agent> <text>
+//   crew clear <agent|all>   /clear its context (typed as keys; hc send can't run slash commands)
+//   crew id <agent>
+// State: ~/.foundry/<project>/crew.json.
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fail, mainRepo, loadConfig, runMain } from './lib/common.mjs';
+import { readBoard } from './lib/store.mjs';
+import { ROOT, hc, hcJson, alive, herdr, projectSpace, crewState, agentArgv, crewEnv, label, termName } from './lib/agents.mjs';
+
+const SHARED = ['dispatcher', 'architect', 'reviewer'];
+
+runMain(() => {
+  const args = process.argv.slice(2);
+  const only = args.includes('--only') ? args[args.indexOf('--only') + 1].split(',') : null;
+  const [cmd, a1, ...rest] = args.filter((a, i) => a !== '--only' && a !== '--force' && args[i - 1] !== '--only');
+  const repo = mainRepo();
+  const project = path.basename(repo);
+  const cfg = loadConfig(repo);
+  const { crew, update } = crewState(project);
+  const idOf = (agent) => {
+    const t = crew[agent]?.terminal;
+    if (!t || !alive(t)) fail(`${agent} is not running (crew up)`);
+    return t;
+  };
+
+  switch (cmd) {
+    case 'up': {
+      const todo = SHARED.filter((a) => (!only || only.includes(a)) && !(crew[a]?.terminal && alive(crew[a].terminal)));
+      const space = projectSpace(repo);
+      if (todo.length && !space && !process.env.FOUNDRY_NO_HERDR) console.error('crew: no Herdr space found for this session; running the crew in the background (hc ls)');
+      for (const agent of todo) {
+        const pass = process.env.FOUNDRY_BUILDER_CMD ? [`FOUNDRY_BUILDER_CMD=${process.env.FOUNDRY_BUILDER_CMD}`] : [];
+        const argv = agent === 'dispatcher' ? ['env', ...crewEnv(), ...pass, 'node', path.join(ROOT, 'scripts', 'dispatch')] : agentArgv({ agent, project, repo, cfg });
+        let t = null;
+        // One tab per shared agent, named after it, so Herdr's agents list reads "myapp · reviewer".
+        if (space) {
+          t = herdr(['do', 'tab.new', '--space', space.id, '--name', agent, '--folder', repo, '--argv', JSON.stringify(argv), '--focus', 'false'])?.terminal;
+          if (!t) console.error(`crew: could not open a Herdr tab for ${agent}; running it in the background`);
+        }
+        if (!t) t = hcJson(['run', '--bg', '--no-parent', '--name', termName(project, agent), '--cwd', repo, ...argv]).address;
+        label(t, project, agent);
+        update({ [agent]: { terminal: t, started: new Date().toISOString() } });
+      }
+      for (const agent of todo.filter((a) => a !== 'dispatcher')) {
+        const w = hcJson(['wait', crew[agent].terminal, '--timeout', '90']);
+        console.log(`${agent.padEnd(10)} ${crew[agent].terminal} ${w.status || w.reason}${w.status === 'blocked' ? ' ← needs you (trust/permission dialog)' : ''}`);
+      }
+      if (todo.includes('dispatcher')) console.log(`dispatcher ${crew.dispatcher.terminal} running`);
+      if (!todo.length) console.log('crew already up');
+      if (!only) {
+        execFileSync(path.join(ROOT, 'scripts', 'space'), ['ensure'], { stdio: 'inherit' });
+        // Your session's tab becomes "lead" (once), and the board opens if it isn't (ui open is idempotent).
+        const me = process.env.HC_TERMINAL_ID;
+        const leadTab = space && me && space.tabs.find((tb) => tb.terminals.some((x) => x.terminal === me));
+        if (leadTab && leadTab.name !== 'lead') {
+          herdr(['do', 'tab.rename', '--id', leadTab.id, '--name', 'lead']);
+          try { hc(['label', me, `foundry.project=${project}`, 'foundry.role=lead']); } catch {}
+          console.log('this tab is now "lead"');
+        }
+        if (space) execFileSync(path.join(ROOT, 'scripts', 'ui'), ['open'], { stdio: 'inherit' });
+      }
+      break;
+    }
+    case 'down': {
+      const busy = Object.values(readBoard(project).features).filter((f) => ['building', 'review', 'needs-you'].includes(f.state));
+      if (busy.length && !args.includes('--force') && (!only || only.some((a) => a.startsWith('builder-')))) {
+        fail(`features in progress: ${busy.map((f) => `${f.slug} (${f.state})`).join(', ')}. Their builders would lose their context. Use --force to stop anyway.`);
+      }
+      for (const agent of Object.keys(crew).filter((a) => !only || only.includes(a))) {
+        const t = crew[agent]?.terminal;
+        if (t && alive(t)) { hc(['kill', t]); console.log(`${agent} ${t} stopped`); }
+        update({ [agent]: null });
+      }
+      break;
+    }
+    case 'ls': {
+      for (const agent of [...new Set([...SHARED, ...Object.keys(crew)])]) {
+        const t = crew[agent]?.terminal, g = t && alive(t);
+        console.log(`${agent.padEnd(10)} ${g ? `${t} ${g.status?.state || 'live'}` : 'down'}`);
+      }
+      break;
+    }
+    case 'id': console.log(idOf(a1)); break;
+    case 'job': {
+      if (!a1 || !rest[0]) fail('usage: crew job <agent> <job-file>');
+      const file = path.resolve(rest[0]);
+      if (!fs.existsSync(file)) fail(`no job file ${file}`);
+      hc(['send', idOf(a1), `job ${file}`]);
+      console.log(`sent to ${a1}`);
+      break;
+    }
+    case 'send': {
+      if (!a1 || !rest.length) fail('usage: crew send <agent> <text>');
+      hc(['send', idOf(a1), rest.join(' ')]);
+      break;
+    }
+    case 'clear': {
+      for (const agent of a1 === 'all' ? Object.keys(crew).filter((a) => a !== 'dispatcher') : [a1]) {
+        const t = idOf(agent);
+        hc(['keys', t, 'esc']); hc(['keys', t, 'ctrl+u']);
+        hc(['keys', t, '/', 'c', 'l', 'e', 'a', 'r']); hc(['keys', t, 'enter']);
+        console.log(`${agent} cleared`);
+      }
+      break;
+    }
+    default: fail('commands: up down ls job send clear id');
+  }
+});

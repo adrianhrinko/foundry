@@ -1,0 +1,55 @@
+---
+name: setup
+description: Configure foundry for this repo (.foundry.toml for any stack), install the board, and start the crew. Use only when the user types /fy:setup.
+disable-model-invocation: true
+---
+`$F` = `${CLAUDE_PLUGIN_ROOT}/scripts`. Be terse. foundry is stack-agnostic: detect, never assume.
+
+1. Detect from the repo: the default branch (`git symbolic-ref refs/remotes/origin/HEAD`, else the current one).
+   The project's own commands, from whatever exists: package.json scripts + lockfile (npm/pnpm/yarn/bun),
+   Makefile/justfile, pyproject/uv/poetry, Cargo.toml, go.mod, Gradle/Maven, mix.exs, Gemfile, .NET, Taskfile,
+   CI workflow steps. Prefer the commands CI runs.
+2. Propose `.foundry.toml` and ask `OK? (y / edit)`:
+```toml
+base_branch = "main"
+builders = 2                       # features in parallel
+max_fix_rounds = 2
+worktree_setup = ["<copy each gitignored env/secret file the app needs from $ROOT>", "<install deps>"]
+
+[checks]                           # run in this order by verify, for every feature; all must pass
+typecheck = "<cmd>"
+lint = "<cmd>"
+test = "<cmd>"
+build = "<cmd>"                    # always include the build when the project has one
+
+[app]                              # only you start it, with /fy:try, in its own tab
+run = "<dev command>"
+ready = "<text it prints when up>" # optional
+
+[review]                           # optional: "Open in editor" on the board uses this (else cursor/code/zed)
+editor = "<cursor|code|zed|…>"
+depth = "auto"                     # optional: auto (quick lane → basic, else deep) | basic | deep
+
+[merge]                            # which ready features merge without your review (all guardrails must hold)
+auto = "never"                     # "never" | "quick" (quick lane only) | "always"; per feature: /fy:run --auto-merge|--review
+max_lines = 150                    # bigger diffs always wait for you
+review_paths = ["**/auth/**", "**/*.rules", "**/.github/**", "**/migrations/**", "**/.env*"]   # touching these always waits
+push = false                       # push the base branch after a merge
+
+[lock]                             # only if checks or the app use fixed ports/emulators/a local DB
+name = "<shared name, e.g. firebase-emulators>"  # same name in every project that uses those ports
+checks = ["<checks that need it, e.g. test>"]
+```
+   - Include only checks that exist. Never invent commands. Keep the order cheap → slow.
+   - `worktree_setup` copies (with `$ROOT` = the main checkout) the gitignored files the app or tests need, found with
+     `git ls-files -o -i --exclude-standard` (env, secrets, local config; not build output or dependency folders),
+     keeping their subpaths. Then the install command.
+   - `[lock]`: ask the user only when tests or the app clearly start emulators/servers on fixed ports.
+3. Write `.foundry.toml`, then run `$F/board init` and `$F/ui install`. Tell the user to commit `.foundry.toml` when it
+   suits them (don't commit it yourself).
+4. Review UI: `$F/annotator status`. If herdr-annotator isn't installed, say in one line: "foundry reviews in
+   herdr-annotator (jakub-tucek, MIT): line comments in Herdr that go to the builder. Needs Rust (cargo); it checks
+   GitHub for its updates once a day. Install? (y/n)". On y: `$F/annotator install` (if cargo is missing, tell the user
+   `brew install rust` first). On n: reviews still work through Editor and the summary, just without line comments.
+5. `$F/crew up` and show the result (it also names this tab "lead" and opens the board): every agent should reply `ready`, and the dispatcher should be running.
+   Then say: `crew ready. /fy:go <small change>, or prepare work with /fy:new · review: /fy:review · merge: /fy:merge · undo: /fy:undo`.

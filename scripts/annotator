@@ -1,0 +1,47 @@
+#!/usr/bin/env node
+// herdr-annotator, foundry's review UI (https://github.com/jakub-tucek/herdr-annotator, MIT, by jakub-tucek).
+// Not bundled: installed from its own repo at the commit foundry was tested with.
+//   annotator status    installed? which commit?
+//   annotator install   clone (or reuse) the source and run its installer (needs git, Rust/cargo, python3; no layout changes)
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fail, runMain } from './lib/common.mjs';
+
+export const REPO = 'https://github.com/jakub-tucek/herdr-annotator.git';
+export const TESTED = 'c3b361b'; // the commit foundry's integration was read and tested against
+const SRC = process.env.FOUNDRY_ANNOTATOR_SRC || path.join(os.homedir(), '.local', 'share', 'foundry', 'herdr-annotator');
+const HELPER = path.join(os.homedir(), '.local', 'bin', 'herdr-annotator');
+const RECEIPT = path.join(os.homedir(), '.local', 'share', 'herdr-annotator', 'install.json');
+const sh = (cmd, args, cwd) => spawnSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+const has = (cmd) => sh('sh', ['-c', `command -v ${cmd}`]).status === 0;
+
+function status() {
+  if (!fs.existsSync(HELPER)) return { installed: false };
+  let receipt = {}; try { receipt = JSON.parse(fs.readFileSync(RECEIPT, 'utf8')); } catch {}
+  const commit = receipt.repo ? sh('git', ['rev-parse', '--short', 'HEAD'], receipt.repo).stdout.trim() : null;
+  return { installed: true, source: receipt.repo || null, commit, tested: commit ? commit.startsWith(TESTED) : null };
+}
+
+runMain(() => {
+  const cmd = process.argv[2];
+  if (cmd === 'status') {
+    const s = status();
+    if (!s.installed) return console.log('herdr-annotator: not installed (annotator install)');
+    return console.log(`herdr-annotator: installed${s.source ? ` from ${s.source}` : ''}${s.commit ? ` @ ${s.commit}` : ''}${s.tested === false ? ` (foundry was tested with ${TESTED}; it may still work)` : ''}`);
+  }
+  if (cmd !== 'install') fail('usage: annotator status|install');
+  if (status().installed) return console.log('already installed: annotator status');
+  for (const tool of ['git', 'cargo', 'python3']) if (!has(tool)) fail(`${tool} is needed${tool === 'cargo' ? ' (Rust: brew install rust, or rustup)' : ''}`);
+  if (!fs.existsSync(path.join(SRC, '.git'))) {
+    fs.mkdirSync(path.dirname(SRC), { recursive: true });
+    const c = sh('git', ['clone', '-q', REPO, SRC]);
+    if (c.status) fail(`clone failed: ${c.stderr.trim()}`);
+  }
+  const co = sh('git', ['checkout', '-q', TESTED], SRC);
+  if (co.status) fail(`checkout ${TESTED} failed: ${co.stderr.trim()}`);
+  const r = spawnSync('python3', ['scripts/install.py'], { cwd: SRC, stdio: 'inherit' });
+  if (r.status) fail('its installer failed (see above)');
+  console.log(`herdr-annotator installed from ${SRC} @ ${TESTED}`);
+});

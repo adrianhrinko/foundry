@@ -1,0 +1,91 @@
+// Shared helpers for foundry scripts. No dependencies.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+
+export class FoundryError extends Error {}
+export const fail = (msg) => { throw new FoundryError(msg); };
+
+export function git(args, cwd) {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+}
+
+// The main checkout of the repo containing cwd (also when cwd is a worktree).
+export function mainRepo(cwd = process.cwd()) {
+  try { return path.dirname(git(['rev-parse', '--path-format=absolute', '--git-common-dir'], cwd)); }
+  catch { fail('not in a git repo'); }
+}
+
+export const foundryHome = () => process.env.FOUNDRY_HOME || path.join(os.homedir(), '.foundry');
+export const worktreesHome = () => process.env.FOUNDRY_WORKTREES || path.join(os.homedir(), '.herdr', 'worktrees');
+
+export function loadBoard(project) {
+  const file = path.join(foundryHome(), project, 'board.json');
+  if (!fs.existsSync(file)) fail(`no board for ${project} (run: board init)`);
+  return JSON.parse(fs.readFileSync(file, 'utf8'));
+}
+
+// Minimal TOML subset for .foundry.toml: [section], key = "str" | 'str' | number | bool | ["str", ...]
+export function parseToml(text) {
+  const out = {};
+  let cur = out;
+  for (const [n, raw] of text.split('\n').entries()) {
+    const line = raw.replace(/^\s+|\s+$/g, '');
+    if (!line || line.startsWith('#')) continue;
+    const sec = line.match(/^\[([A-Za-z0-9_.-]+)\]$/);
+    if (sec) { cur = out[sec[1]] = out[sec[1]] || {}; continue; }
+    const kv = line.match(/^([A-Za-z0-9_-]+)\s*=\s*(.+?)\s*(#[^"'\]]*)?$/);
+    if (!kv) fail(`.foundry.toml line ${n + 1}: cannot parse "${line}"`);
+    cur[kv[1]] = value(kv[2], n + 1);
+  }
+  return out;
+}
+
+function value(v, n) {
+  if (v === 'true' || v === 'false') return v === 'true';
+  if (/^-?\d+(\.\d+)?$/.test(v)) return Number(v);
+  if (/^".*"$/.test(v)) return JSON.parse(v);
+  if (/^'.*'$/.test(v)) return v.slice(1, -1);
+  if (v.startsWith('[')) {
+    try { return JSON.parse(v.replace(/'([^']*)'/g, (_, s) => JSON.stringify(s)).replace(/,\s*]$/, ']')); }
+    catch { fail(`.foundry.toml line ${n}: arrays must hold quoted strings on one line`); }
+  }
+  fail(`.foundry.toml line ${n}: unsupported value ${v}`);
+}
+
+export function loadConfig(repo) {
+  const file = path.join(repo, '.foundry.toml');
+  const cfg = fs.existsSync(file) ? parseToml(fs.readFileSync(file, 'utf8')) : {};
+  return normalizeConfig(cfg);
+}
+
+// Generic, stack-agnostic config. Old flat keys (typecheck/lint/test/build, run_app/app_ready) still work.
+//   [checks]  name = "command"   run in file order by verify; all must pass
+//   [app]     run = "…"  ready = "text printed when up"     (only ever started by you, via /fy:try)
+//   [lock]    name = "…"  checks = ["test"]   machine-wide lock shared by the app and these checks
+export function normalizeConfig(raw) {
+  const cfg = { base_branch: 'main', worktree_setup: [], max_fix_rounds: 2, builders: 2, ...raw };
+  if (!raw.checks) {
+    cfg.checks = {};
+    for (const k of ['typecheck', 'lint', 'test', 'build']) if (raw[k]) cfg.checks[k] = raw[k];
+  }
+  for (const [k, v] of Object.entries(cfg.checks)) if (typeof v !== 'string' || !v.trim()) fail(`.foundry.toml: checks.${k} must be a command string`);
+  cfg.app = raw.app || (raw.run_app ? { run: raw.run_app, ready: raw.app_ready } : null);
+  cfg.lock = { name: null, checks: [], ...(raw.lock || {}) };
+  if (cfg.lock.checks.length && !cfg.lock.name) cfg.lock.name = 'default';
+  // [merge]: which features may merge without your review (see lib/policy.mjs). Default: none.
+  cfg.merge = { auto: 'never', max_lines: 150, push: Boolean(raw.push_after_merge),
+    review_paths: ['**/auth/**', '**/*.rules', '**/.github/**', '**/migrations/**', '**/.env*'], ...(raw.merge || {}) };
+  if (!['never', 'quick', 'always'].includes(cfg.merge.auto)) fail('.foundry.toml: [merge] auto must be "never", "quick" or "always"');
+  return cfg;
+}
+
+export function runMain(main) {
+  const handle = (e) => {
+    if (!(e instanceof FoundryError)) throw e;
+    process.stderr.write(`${path.basename(process.argv[1])}: ${e.message}\n`);
+    process.exitCode = 1;
+  };
+  try { const r = main(); if (r && typeof r.then === 'function') r.catch(handle); } catch (e) { handle(e); }
+}

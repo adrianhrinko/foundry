@@ -1,0 +1,9 @@
+{
+  "name": "fy",
+  "version": "0.0.1",
+  "description": "Software factory with a human in the loop: a Herdr crew of role agents, backlog, gates, PRs.",
+  "author": {
+    "name": "Adrian Hrinko"
+  },
+  "license": "MIT"
+}

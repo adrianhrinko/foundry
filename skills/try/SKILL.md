@@ -1,0 +1,13 @@
+---
+name: try
+description: Run the project's app for the user in a visible "app · <slug>" Herdr tab, from a feature's worktree or the main checkout. Use only when the user types /fy:try.
+argument-hint: "[slug|main] | stop"
+disable-model-invocation: true
+---
+`$F` = `${CLAUDE_PLUGIN_ROOT}/scripts`. Agents never run the app; this is for the user. Be terse.
+
+- `stop` → `$F/try --stop`, and print its line.
+- Otherwise → `$F/try $ARGUMENTS` (no argument = `main`). Print its one line.
+  - Exit 3 (another feature's app of this project is running): ask `replace app · <x>? (y/n)`. On y, rerun with `--replace`.
+  - Exit 4 (the lock is held elsewhere): show who holds it. If it's another project's app, ask whether to stop it
+    (rerun with `--take`). If it's a verify run, say it releases when done.

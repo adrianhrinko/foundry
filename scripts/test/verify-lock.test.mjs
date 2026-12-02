@@ -1,0 +1,70 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync, spawn, execFileSync } from 'node:child_process';
+import { normalizeConfig, parseToml } from '../lib/common.mjs';
+
+const S = path.join(import.meta.dirname, '..');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'foundry-verify-'));
+const repo = path.join(tmp, 'svc');
+const env = { ...process.env, FOUNDRY_HOME: path.join(tmp, 'home'), FOUNDRY_WORKTREES: path.join(tmp, 'wts') };
+const sh = (cmd, args, cwd = repo) => { const r = spawnSync(cmd, args, { cwd, env, encoding: 'utf8' }); return { code: r.status, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() }; };
+const g = (args, cwd = repo) => execFileSync('git', args, { cwd, encoding: 'utf8' });
+
+test('config: generic [checks]/[app]/[lock], and the old flat keys still work', () => {
+  const c = normalizeConfig(parseToml('[checks]\nlint = "ruff ."\ntest = "pytest"\nbuild = "uv build"\n[app]\nrun = "uvicorn app:app"\n[lock]\nname = "pg"\nchecks = ["test"]\n'));
+  assert.deepEqual(Object.keys(c.checks), ['lint', 'test', 'build'], 'file order kept');
+  assert.deepEqual([c.app.run, c.lock.name, c.lock.checks], ['uvicorn app:app', 'pg', ['test']]);
+  const old = normalizeConfig(parseToml('build = "pnpm build"\nlint = "pnpm lint"\nrun_app = "pnpm dev"\napp_ready = "ready"\n'));
+  assert.deepEqual(Object.keys(old.checks), ['lint', 'build']);
+  assert.deepEqual(old.app, { run: 'pnpm dev', ready: 'ready' });
+  assert.equal(old.lock.name, null);
+});
+
+fs.mkdirSync(repo);
+g(['init', '-q', '-b', 'main']); g(['config', 'user.email', 't@t']); g(['config', 'user.name', 't']);
+fs.writeFileSync(path.join(repo, '.foundry.toml'), '[checks]\nlint = "echo lint-ok"\ntest = "test -f ok.txt || (echo missing ok.txt; exit 3)"\nbuild = "echo built"\n[lock]\nname = "ports-test"\nchecks = ["test"]\n');
+g(['add', '.']); g(['commit', '-qm', 'init']);
+sh(`${S}/board`, ['init']);
+sh(`${S}/board`, ['feature', 'add', 'v', '--title', 'V']);
+const wt = () => sh(`${S}/worktree`, ['path', 'v']).out;
+
+test('verify runs every check (even after a failure) and writes evidence', () => {
+  assert.equal(sh(`${S}/worktree`, ['create', 'v']).code, 0);
+  const r = sh(`${S}/verify`, ['v'], wt());
+  assert.equal(r.code, 1);
+  assert.match(r.out, /verify v: fail \(lint ✓ test ✗ build ✓\)/);
+  const ev = fs.readFileSync(path.join(env.FOUNDRY_HOME, 'svc', 'features', 'v', 'runs', 'evidence.md'), 'utf8');
+  assert.match(ev, /\| test \| `test -f ok\.txt.*` \| 3 \|/);
+  assert.match(ev, /## test failed[\s\S]*missing ok\.txt/);
+  assert.match(ev, /result: fail/);
+  fs.writeFileSync(path.join(wt(), 'ok.txt'), 'x');
+  g(['add', '.'], wt()); g(['commit', '-qm', 'ok'], wt());
+  assert.match(sh(`${S}/verify`, ['v'], wt()).out, /verify v: pass \(lint ✓ test ✓ build ✓\)/);
+});
+
+test('a locked check waits for the lock holder (e.g. a running app), then runs', async () => {
+  // simulate an app holding the lock from another project
+  const holderScript = `import { tryLock } from ${JSON.stringify(path.join(S, 'lib', 'lock.mjs'))}; tryLock('ports-test', { project: 'other', what: 'app main' }); console.log('held'); setTimeout(() => process.exit(0), 3000);`;
+  const h = spawn(process.execPath, ['--input-type=module', '-e', holderScript], { env });
+  await new Promise((r) => h.stdout.once('data', r));
+  const t0 = Date.now();
+  const r = await new Promise((resolve) => {
+    const p = spawn(`${S}/verify`, ['v'], { cwd: wt(), env });
+    let err = '', out = '';
+    p.stderr.on('data', (d) => (err += d)); p.stdout.on('data', (d) => (out += d));
+    p.on('close', (code) => resolve({ code, err, out }));
+  });
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.err, /waiting for lock "ports-test" held by other \(app main\)/);
+  assert.ok(Date.now() - t0 >= 2000, 'it waited for the holder');
+});
+
+test('try without an [app] fails clearly; --status works', () => {
+  assert.match(sh(`${S}/try`, ['--status']).out, /no app running/);
+  const r = sh(`${S}/try`, ['main']);
+  assert.notEqual(r.code, 0);
+  assert.match(r.err, /no \[app\] run command/);
+});

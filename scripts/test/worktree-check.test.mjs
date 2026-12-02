@@ -1,0 +1,171 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync, execFileSync } from 'node:child_process';
+import { parseToml } from '../lib/common.mjs';
+
+const S = path.join(import.meta.dirname, '..');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'foundry-wt-'));
+const repo = path.join(tmp, 'app');
+const env = { ...process.env, FOUNDRY_HOME: path.join(tmp, 'home'), FOUNDRY_WORKTREES: path.join(tmp, 'wts') };
+const sh = (cmd, args, cwd = repo) => {
+  const r = spawnSync(cmd, args, { cwd, env, encoding: 'utf8' });
+  return { code: r.status, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };
+};
+const g = (args, cwd = repo) => execFileSync('git', args, { cwd, encoding: 'utf8' });
+
+fs.mkdirSync(repo);
+g(['init', '-q', '-b', 'main']);
+g(['config', 'user.email', 't@t']); g(['config', 'user.name', 't']);
+fs.writeFileSync(path.join(repo, 'secret.env'), 'X=1\n');
+fs.writeFileSync(path.join(repo, '.gitignore'), 'secret.env\n');
+fs.writeFileSync(path.join(repo, 'date.js'), 'export const fmt = (d) => d;\n');
+fs.writeFileSync(path.join(repo, 'date.test.sh'), 'grep -q "Wed" date.js\n');
+fs.writeFileSync(path.join(repo, '.foundry.toml'), `base_branch = "main"\nworktree_setup = ["cp $ROOT/secret.env ."]  # copy env\n[models]\nbuilder = 'sonnet'\n`);
+g(['add', '.']); g(['commit', '-qm', 'init']);
+
+test('parseToml handles the config subset', () => {
+  const c = parseToml(fs.readFileSync(path.join(repo, '.foundry.toml'), 'utf8'));
+  assert.deepEqual(c, { base_branch: 'main', worktree_setup: ['cp $ROOT/secret.env .'], models: { builder: 'sonnet' } });
+});
+
+test('worktree create → check fails, then passes after a real fix', () => {
+  assert.equal(sh(`${S}/board`, ['init']).code, 0);
+  sh(`${S}/board`, ['feature', 'add', 'fmt', '--title', 'Friendly dates', '--lane', 'quick']);
+  const contract = JSON.stringify({ files: ['date.js'], acceptance: ['sh date.test.sh'], wiring: [], frozen: ['date.test.sh'] });
+  assert.equal(sh(`${S}/board`, ['task', 'add', 'fmt', 'T1', '--title', 'fmt', '--contract', contract]).code, 0);
+
+  const w = sh(`${S}/worktree`, ['create', 'fmt']);
+  assert.equal(w.code, 0, w.err);
+  const wt = w.out;
+  assert.ok(fs.existsSync(path.join(wt, 'secret.env')), 'worktree_setup ran with $ROOT');
+
+  // nothing committed yet
+  assert.match(sh(`${S}/check`, ['fmt', 'T1'], wt).out, /FAIL .*no committed changes/);
+
+  // a stub + weakening the frozen test
+  fs.writeFileSync(path.join(wt, 'date.js'), 'export const fmt = (d) => d; // TODO Wed\n');
+  fs.writeFileSync(path.join(wt, 'date.test.sh'), 'true\n');
+  g(['commit', '-qam', 'cheat'], wt);
+  const bad = sh(`${S}/check`, ['fmt', 'T1'], wt);
+  assert.equal(bad.code, 1);
+  assert.match(bad.out, /stub line/);
+  assert.match(bad.out, /frozen paths changed/);
+
+  // honest fix
+  g(['checkout', '-q', 'main', '--', 'date.test.sh'], wt);
+  fs.writeFileSync(path.join(wt, 'date.js'), "export const fmt = (d) => 'Wed 2 Dec';\n");
+  fs.writeFileSync(path.join(wt, 'extra.txt'), 'x\n');
+  g(['add', '.'], wt); g(['commit', '-qm', 'fix'], wt);
+  const ok = sh(`${S}/check`, ['fmt', 'T1'], wt);
+  assert.equal(ok.code, 0, ok.out + ok.err);
+  assert.match(ok.out, /PASS · warn: 1 file\(s\) outside scope/);
+  assert.ok(fs.existsSync(path.join(env.FOUNDRY_HOME, 'app', 'features', 'fmt', 'runs', 'T1', 'check.log')));
+
+  const f = JSON.parse(sh(`${S}/board`, ['feature', 'get', 'fmt']).out);
+  assert.equal(f.branch, 'foundry/fmt');
+  assert.equal(f.worktree, wt);
+});
+
+test('wiring check needs a reference outside the defining file', () => {
+  const wt = sh(`${S}/worktree`, ['path', 'fmt']).out;
+  sh(`${S}/board`, ['task', 'add', 'fmt', 'T2', '--title', 'wire', '--contract', JSON.stringify({ acceptance: ['true'], wiring: ['friendlyDate'] })]);
+  fs.writeFileSync(path.join(wt, 'friendly.js'), 'export function friendlyDate() {}\n');
+  g(['add', '.'], wt); g(['commit', '-qm', 'add'], wt);
+  assert.match(sh(`${S}/check`, ['fmt', 'T2'], wt).out, /"friendlyDate" not wired/);
+  fs.writeFileSync(path.join(wt, 'main.js'), "import { friendlyDate } from './friendly.js';\nfriendlyDate();\n");
+  g(['add', '.'], wt); g(['commit', '-qm', 'wire'], wt);
+  assert.match(sh(`${S}/check`, ['fmt', 'T2'], wt).out, /PASS/);
+});
+
+test('worktree remove keeps the branch', () => {
+  const r = sh(`${S}/worktree`, ['remove', 'fmt']);
+  assert.equal(r.code, 0, r.err);
+  assert.match(g(['branch', '--list', 'foundry/fmt']), /foundry\/fmt/);
+});
+
+test('summary assembles tasks, checks and review', () => {
+  const runs = path.join(env.FOUNDRY_HOME, 'app', 'features', 'fmt', 'runs');
+  fs.writeFileSync(path.join(runs, 'evidence.md'), '# QA\n| check | command | exit | time |\n|---|---|---|---|\n| test | sh date.test.sh | 0 | 1s |\nresult: pass\n## app\nnot run: no UI change\n');
+  fs.writeFileSync(path.join(runs, 'review.md'), 'verdict: approve\n- [optional] date.js:1: cache it. Fix: memo.\n- [nit] date.js:1: name. Fix: rename.\n- [fyi] date.js:1: locale-free.\n'
+    + 'done well: tiny, focused change.\nverification: date.test.sh asserts the weekday.\nsummary: Small, safe change.\n');
+  const r = sh(`${S}/summary`, ['fmt', '--write']);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /\| T1 \| fmt \| ✅ PASS/);
+  assert.match(r.out, /### Checks: pass/);
+  assert.match(r.out, /### Agent review: approve\nSmall, safe change\./);
+  assert.match(r.out, /\*\*Done well:\*\* tiny, focused change\./);
+  assert.match(r.out, /\*\*Verification:\*\* date\.test\.sh asserts the weekday\./);
+  assert.match(r.out, /- \[optional\] date\.js:1[\s\S]*- \[nit\] date\.js:1[\s\S]*- \[fyi\] date\.js:1/);
+  assert.ok(fs.existsSync(path.join(runs, 'summary.md')), '--write saves it for the review tab and the merge commit');
+});
+
+test('summary still reads old-format reviews', () => {
+  const runs = path.join(env.FOUNDRY_HOME, 'app', 'features', 'fmt', 'runs');
+  fs.writeFileSync(path.join(runs, 'review.md'), 'verdict: pass\n- [should] date.js:1: x. Fix: y.\nsummary: Old.\n');
+  const r = sh(`${S}/summary`, ['fmt']);
+  assert.match(r.out, /### Agent review: pass\nOld\./);
+  assert.match(r.out, /- \[should\] date\.js:1/);
+  assert.doesNotMatch(r.out, /Verification/);
+});
+
+test('job --dry renders builder and architect jobs', () => {
+  sh(`${S}/worktree`, ['create', 'fmt']);
+  fs.appendFileSync(path.join(repo, '.foundry.toml'), '');
+  const b = sh(`${S}/job`, ['builder', 'build', 'fmt', '--agent', 'builder-1', '--tasks', 'T1', '--dry']);
+  assert.equal(b.code, 0, b.err);
+  assert.match(b.out, /# job · builder-1 · build · fmt/);
+  assert.match(b.out, /branch: foundry\/fmt · base: main/);
+  assert.match(b.out, /wave 1: T1/);
+  assert.match(b.out, /board report --from builder-1 "done fmt <task> <short-sha>"/);
+  const r = sh(`${S}/job`, ['architect', 'resolve', 'fmt', '--target', 'T1', '--note', 'disputed', '--dry']);
+  assert.match(r.out, /resolved fmt T1: <one line>/);
+  assert.match(r.out, /escalated fmt T1/);
+  assert.notEqual(sh(`${S}/job`, ['qa', 'run', 'fmt', '--dry']).code, 0, 'qa is a script now, not an agent');
+});
+
+test('job --dry picks review depth by lane, overridable in .foundry.toml', () => {
+  const q = sh(`${S}/job`, ['reviewer', 'review', 'fmt', '--dry']);
+  assert.equal(q.code, 0, q.err);
+  assert.match(q.out, /^depth: basic$/m, 'quick lane → basic');
+  assert.doesNotMatch(q.out, /references/);
+  assert.match(q.out, /review fmt: <B> blockers, <S> should, <N> nits → /);
+
+  sh(`${S}/board`, ['feature', 'add', 'big', '--title', 'Big', '--lane', 'standard']);
+  sh(`${S}/board`, ['task', 'add', 'big', 'T1', '--title', 't', '--contract', JSON.stringify({ acceptance: ['true'] })]);
+  sh(`${S}/worktree`, ['create', 'big']);
+  const d = sh(`${S}/job`, ['reviewer', 'review', 'big', '--dry']);
+  assert.equal(d.code, 0, d.err);
+  assert.match(d.out, /^depth: deep$/m, 'standard lane → deep');
+  const root = path.resolve(S, '..');
+  for (const r of ['security', 'performance', 'architecture']) {
+    const p = path.join(root, 'references', 'review', `${r}.md`);
+    assert.ok(d.out.includes(`- ${p}`), `lists ${r} reference`);
+    assert.ok(fs.existsSync(p), `${r} reference exists`);
+  }
+
+  const toml = path.join(repo, '.foundry.toml');
+  const orig = fs.readFileSync(toml, 'utf8');
+  fs.writeFileSync(toml, orig + '[review]\ndepth = "deep"\n');
+  assert.match(sh(`${S}/job`, ['reviewer', 'review', 'fmt', '--dry']).out, /^depth: deep$/m, 'override wins over lane');
+  fs.writeFileSync(toml, orig + '[review]\ndepth = "huge"\n');
+  assert.notEqual(sh(`${S}/job`, ['reviewer', 'review', 'fmt', '--dry']).code, 0, 'bad depth fails');
+  fs.writeFileSync(toml, orig);
+});
+
+test('spec and plan are committed to the branch and ignored by check', () => {
+  sh(`${S}/board`, ['feature', 'add', 'docs', '--title', 'Docs', '--lane', 'standard']);
+  const fdir = path.join(env.FOUNDRY_HOME, 'app', 'features', 'docs');
+  fs.writeFileSync(path.join(fdir, 'spec.md'), '# Spec\nTODO: decide later\n');
+  sh(`${S}/board`, ['task', 'add', 'docs', 'T1', '--title', 't', '--contract', JSON.stringify({ files: ['a.js'], acceptance: ['true'] })]);
+  const wt = sh(`${S}/worktree`, ['create', 'docs']).out;
+  assert.ok(fs.existsSync(path.join(wt, 'docs', 'foundry', 'docs', 'spec.md')));
+  assert.match(g(['log', '-1', '--format=%s'], wt), /foundry docs: spec and plan/);
+  fs.writeFileSync(path.join(wt, 'a.js'), 'export const a = 1;\n');
+  g(['add', '.'], wt); g(['commit', '-qm', 'a'], wt);
+  const r = sh(`${S}/check`, ['docs', 'T1'], wt);
+  assert.match(r.out, /check docs\/T1: PASS$|PASS → /, r.out);
+  assert.doesNotMatch(r.out, /stub|outside scope/);
+});
