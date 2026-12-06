@@ -74,6 +74,17 @@ export function withBoard(project, fn) {
 export const feature = (b, slug) => b.features[slug] || fail(`no feature ${slug}`);
 export const task = (f, id) => f.tasks[id] || fail(`no task ${id} in ${f.slug}`);
 
+// Files a feature shares with features in progress (queued, building, needing you, in review): [[slug, files]].
+const IN_PROGRESS = ['queued', 'building', 'needs-you', 'review'];
+const nearPath = (a, b) => a === b || a.startsWith(b.replace(/\/?$/, '/')) || b.startsWith(a.replace(/\/?$/, '/'));
+const filesOf = (f) => Object.values(f.tasks).flatMap((t) => t.contract.files);
+export function overlapsInProgress(b, f) {
+  const mine = filesOf(f);
+  return Object.values(b.features).filter((o) => o.slug !== f.slug && IN_PROGRESS.includes(o.state))
+    .map((o) => [o.slug, [...new Set(filesOf(o).filter((x) => mine.some((y) => nearPath(x, y))))]]).filter(([, xs]) => xs.length);
+}
+export const overlapText = (ov) => ov.map(([s, xs]) => `${s} (${xs.slice(0, 3).join(', ')})`).join('; ');
+
 export function assign(target, pairs, keys, states) {
   for (const p of pairs) {
     const i = p.indexOf('=');
@@ -84,6 +95,7 @@ export function assign(target, pairs, keys, states) {
     if (k === 'phase' && v && !PHASES.includes(v)) fail(`phase must be one of ${PHASES.join(', ')}`);
     if (k === 'lane' && !LANES.includes(v)) fail(`lane must be one of ${LANES.join(', ')}`);
     target[k] = v === '' ? null : NUMERIC.includes(k) ? Number(v) : v;
+    if (k === 'state' && v === 'ready' && 'slug' in target) target.ready_since = new Date().toISOString();
   }
 }
 

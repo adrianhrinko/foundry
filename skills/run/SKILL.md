@@ -11,6 +11,6 @@ For each slug in "$ARGUMENTS" (none given: list the `ready` features from `$F/bo
 2. Overlap check against active features. Ask only when there is an overlap.
 3. `$F/board feature set <slug> state=queued queued_at=<now, ISO 8601 UTC>`. With `--auto-merge` also `auto_merge=yes`,
    with `--review` `auto_merge=no` (overrides the project's `[merge] auto` for this feature).
-4. `$F/crew ls`: if the dispatcher or builders are down, run `$F/crew up` and show its output.
+4. `$F/crew ls`: if the dispatcher is down, run `$F/crew up` and show its output.
 5. One line per slug: `<slug> queued (position <n>)`. Don't wait for reports: the dispatcher runs it, and
    the user sees progress in the crew tab, `/fy:status`, and the board.

@@ -1,72 +1,98 @@
 #!/usr/bin/env node
-// One Herdr space per feature in progress, in its worktree, nested under the project's space in the sidebar.
-// Its builder (builder-<slug>) lives there; /fy:try <slug> opens the app tab there too.
-//   space open <slug> [--job <file>]   start the feature's builder in its own space (first message: the job)
-//   space close <slug>                 stop its app and builder, close the space
-//   space ensure                       reopen builders for features in progress whose builder is gone
-// Without a Herdr window (or FOUNDRY_NO_HERDR=1) builders run as background hc terminals.
+// The crew of one feature, started on demand. Its Herdr space (in its worktree, nested under the project's space)
+// holds builder-<slug> for the whole run, reviewer-<slug> from its first review until the feature is done, and
+// architect-<slug> while it resolves something. Planning and learning (no space yet, or no more) happen in a tab of
+// the project's space. /fy:try <slug> opens the app tab in the feature's space too.
+//   space open <slug> [--agent A] [--job <file>] [--project]   start A (default builder-<slug>); first message: the job
+//                                                              --project: a tab in the project's space instead
+//   space stop <agent>                                          stop one agent (its job is done)
+//   space close <slug>                                          stop its app and all its agents, close the space
+//   space ensure                                                reopen builders of features in progress, and agents
+//                                                               that died with a job in flight (they get it again)
+// Without a Herdr window (or FOUNDRY_NO_HERDR=1) agents run as background hc terminals.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fail, mainRepo, loadConfig, runMain } from './lib/common.mjs';
 import { readBoard, feature } from './lib/store.mjs';
-import { hc, hcJson, alive, herdr, herdrSpaces, spaceByFolder, crewState, agentArgv, label, termName } from './lib/agents.mjs';
+import { hc, hcJson, alive, herdr, herdrSpaces, spaceByFolder, projectSpace, crewState, agentArgv, label, termName, roleOf } from './lib/agents.mjs';
 
 const S = import.meta.dirname;
+const opt = (args, k) => (args.includes(k) ? args[args.indexOf(k) + 1] : null);
 
 runMain(() => {
   const args = process.argv.slice(2);
-  const [cmd, slug] = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--job');
-  const job = args.includes('--job') ? path.resolve(args[args.indexOf('--job') + 1]) : null;
+  const [cmd, target] = args.filter((a, i) => !a.startsWith('--') && !['--job', '--agent'].includes(args[i - 1]));
   const repo = mainRepo();
   const project = path.basename(repo);
   const cfg = loadConfig(repo);
   const { crew, update } = crewState(project);
 
-  function open(slug, first) {
+  function open(slug, first, agent = `builder-${slug}`, inProject = false) {
     const f = feature(readBoard(project), slug);
-    const wt = f.worktree || fail(`${slug} has no worktree`);
-    const agent = `builder-${slug}`;
+    const role = roleOf(agent);
     if (crew[agent]?.terminal && alive(crew[agent].terminal)) return console.log(`${agent} already running`);
     if (first && !fs.existsSync(first)) fail(`no job file ${first}`);
+    if (role === 'builder' && !f.worktree) fail(`${slug} has no worktree`);
+    const own = !inProject && f.worktree;
+    const cwd = own ? f.worktree : repo;
     const argv = agentArgv({ agent, project, repo, cfg, first: first ? `job ${first}` : null });
-    let t = null, space = spaceByFolder(wt);
-    if (space) t = herdr(['do', 'tab.new', '--space', space.id, '--name', 'builder', '--folder', wt, '--argv', JSON.stringify(argv), '--focus', 'false'])?.terminal || null;
-    else {
-      const r = herdr(['do', 'space.new', '--name', slug, '--folder', wt, '--argv', JSON.stringify(argv), '--focus', 'false']);
+    let t = null, space = own ? spaceByFolder(f.worktree) : projectSpace(repo);
+    const name = own ? role : `${role} · ${slug}`;
+    if (space) t = herdr(['do', 'tab.new', '--space', space.id, '--name', name, '--folder', cwd, '--argv', JSON.stringify(argv), '--focus', 'false'])?.terminal || null;
+    else if (own) {
+      const r = herdr(['do', 'space.new', '--name', slug, '--folder', cwd, '--argv', JSON.stringify(argv), '--focus', 'false']);
       if (r?.terminal) {
         t = r.terminal; space = { id: r.space };
-        if (r.tab) herdr(['do', 'tab.rename', '--id', r.tab, '--name', 'builder']);
+        if (r.tab) herdr(['do', 'tab.rename', '--id', r.tab, '--name', name]);
       }
     }
-    if (!t) t = hcJson(['run', '--bg', '--no-parent', '--name', termName(project, agent), '--cwd', wt, ...argv]).address;
+    if (!t) t = hcJson(['run', '--bg', '--no-parent', '--name', termName(project, agent), '--cwd', cwd, ...argv]).address;
     label(t, project, agent);
     update({ [agent]: { terminal: t, space: space?.id || null, slug, started: new Date().toISOString() } });
-    console.log(`${agent} ${t}${space?.id ? ` in space ${slug}` : ' (background)'}`);
+    console.log(`${agent} ${t}${space?.id ? ` in ${own ? `space ${slug}` : 'the project space'}` : ' (background)'}`);
+  }
+
+  // Forget it first, so the dispatcher doesn't take its exit for a crash.
+  function stop(agent) {
+    const t = crew[agent]?.terminal;
+    update({ [agent]: null });
+    if (t && alive(t)) hc(['kill', t]);
   }
 
   switch (cmd) {
-    case 'open': if (!slug) fail('usage: space open <slug> [--job file]'); return open(slug, job);
+    case 'open':
+      if (!target) fail('usage: space open <slug> [--agent A] [--job file] [--project]');
+      return open(target, opt(args, '--job') && path.resolve(opt(args, '--job')), opt(args, '--agent') || undefined, args.includes('--project'));
+    case 'stop':
+      if (!target) fail('usage: space stop <agent>');
+      stop(target);
+      return console.log(`${target} stopped`);
     case 'close': {
-      if (!slug) fail('usage: space close <slug>');
-      const agent = `builder-${slug}`;
+      if (!target) fail('usage: space close <slug>');
+      const slug = target;
       try { execFileSync(path.join(S, 'try'), ['--stop', slug], { stdio: 'ignore' }); } catch {}
-      const c = crew[agent];
-      if (c?.terminal && alive(c.terminal)) hc(['kill', c.terminal]);
+      const mine = Object.keys(crew).filter((a) => crew[a]?.slug === slug || a === `builder-${slug}`);
+      const spaceId = crew[`builder-${slug}`]?.space;
+      mine.forEach(stop);
       const wt = readBoard(project).features[slug]?.worktree;
-      const space = (c?.space && herdrSpaces().find((s) => s.id === c.space)) || (wt && spaceByFolder(wt));
+      const space = (spaceId && herdrSpaces().find((s) => s.id === spaceId)) || (wt && spaceByFolder(wt));
       if (space) herdr(['do', 'space.close', '--id', space.id, '--confirmed', 'true']);
-      update({ [agent]: null });
-      return console.log(`${slug}: builder stopped${space ? ', space closed' : ''}`);
+      return console.log(`${slug}: ${mine.length ? mine.join(', ') : 'nothing'} stopped${space ? ', space closed' : ''}`);
     }
     case 'ensure': {
-      for (const f of Object.values(readBoard(project).features)) {
-        if (!['building', 'review', 'needs-you'].includes(f.state) || !f.builder || !f.worktree) continue;
-        const c = crew[f.builder];
-        if (!(c?.terminal && alive(c.terminal))) open(f.slug, null);
+      const b = readBoard(project);
+      const up = (a) => crew[a]?.terminal && alive(crew[a].terminal);
+      for (const f of Object.values(b.features)) {
+        const fl = f.inflight || {};
+        const again = (a, inProject) => { const j = b.lastjob?.[a]; if (j?.slug === f.slug && !up(a)) open(f.slug, j.file, a, inProject); };
+        if (['building', 'review', 'needs-you'].includes(f.state) && f.builder && f.worktree && !up(f.builder)) open(f.slug, null);
+        if (fl.reviewer) again(`reviewer-${f.slug}`, false);
+        if (fl.architect) again(`architect-${f.slug}`, false);
+        if (f.learn === 'running') again(`architect-${f.slug}`, true);
       }
       return;
     }
-    default: fail('usage: space open|close|ensure');
+    default: fail('usage: space open|stop|close|ensure');
   }
 });

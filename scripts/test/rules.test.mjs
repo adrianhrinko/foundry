@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { parseReport, applyEvent, reconcile, attentionState } from '../lib/rules.mjs';
 import { newBoard, newFeature, newTask } from '../lib/store.mjs';
 
-const ctx = (o = {}) => ({ maxRounds: 2, maxParallel: 2, shared: { reviewer: true, architect: true }, head: () => 'h0', ...o });
+const ctx = (o = {}) => ({ maxRounds: 2, maxParallel: 2, head: () => 'h0', ...o });
 
 function board(...specs) {
   const b = newBoard('demo', '/repo');
@@ -32,6 +32,8 @@ test('parseReport grammar', () => {
   assert.equal(parseReport('qa imp: fail (lint ✗) → /e').pass, false);
   assert.deepEqual(parseReport('disputed imp T2: test expects wrong field'), { kind: 'disputed', slug: 'imp', task: 'T2', why: 'test expects wrong field' });
   assert.deepEqual(parseReport('blocked imp: flaky emulator'), { kind: 'blocked', slug: 'imp', task: null, why: 'flaky emulator' });
+  assert.deepEqual(parseReport('blocked imp T1 /r/blocked-T1.md'), { kind: 'blocked', slug: 'imp', task: 'T1', why: '/r/blocked-T1.md' });
+  assert.deepEqual(parseReport('blocked imp flaky emulator'), { kind: 'blocked', slug: 'imp', task: null, why: 'flaky emulator' });
   assert.deepEqual(parseReport('feedback imp /r/feedback-1.md'), { kind: 'feedback', slug: 'imp', file: '/r/feedback-1.md' });
   assert.deepEqual(parseReport('learned imp: 1 new, 0 merged'), { kind: 'learned', slug: 'imp' });
   assert.equal(parseReport('pr imp #3 ready'), null, 'no GitHub in the solo flow');
@@ -43,7 +45,7 @@ test('happy path: queue → build → check → review ∥ verify → ready for 
   assert.deepEqual(kinds(reconcile(b, ctx())), ['builder-a:build:a']);
   assert.deepEqual(ev(b, 'done a T1 s1'), [{ do: 'check', slug: 'a', task: 'T1' }]);
   ev(b, 'checked a T1 pass /log');
-  assert.deepEqual(kinds(reconcile(b, ctx())).sort(), ['reviewer:review:a', 'verify:a']);
+  assert.deepEqual(kinds(reconcile(b, ctx())).sort(), ['reviewer-a:review:a', 'verify:a']);
   assert.deepEqual(kinds(reconcile(b, ctx())), [], 'nothing re-sent while in flight');
   ev(b, 'review a: 0 blockers → r');
   assert.deepEqual(kinds(reconcile(b, ctx())), [], 'waits for verify too');
@@ -56,19 +58,19 @@ test('happy path: queue → build → check → review ∥ verify → ready for 
   assert.equal(attentionState(b), 'idle');
 });
 
-test('two in progress share the reviewer, verify runs in parallel; the third waits for capacity', () => {
+test('two in progress: each gets its own reviewer, all review and verify at once; the third waits for capacity', () => {
   const b = board(['a', ['T1']], ['b', ['T1']], ['c', ['T1']]);
   assert.deepEqual(kinds(reconcile(b, ctx())), ['builder-a:build:a', 'builder-b:build:b']);
   assert.equal(b.features.c.state, 'queued');
   for (const s of ['a', 'b']) { ev(b, `done ${s} T1 x`); ev(b, `checked ${s} T1 pass /l`); }
-  assert.deepEqual(kinds(reconcile(b, ctx())).sort(), ['reviewer:review:a', 'verify:a', 'verify:b'], 'reviewer: oldest first');
-  ev(b, 'review a: 0 blockers');
-  assert.deepEqual(kinds(reconcile(b, ctx())), ['reviewer:review:b']);
+  assert.deepEqual(kinds(reconcile(b, ctx())).sort(), ['reviewer-a:review:a', 'reviewer-b:review:b', 'verify:a', 'verify:b']);
+  ev(b, 'review a: 0 blockers'); ev(b, 'review b: 0 blockers');
+  assert.deepEqual(kinds(reconcile(b, ctx())), []);
   ev(b, 'qa a: pass'); ev(b, 'qa b: pass');
-  assert.deepEqual(kinds(reconcile(b, ctx())), ['summary:a']);
-  assert.equal(b.features.c.state, 'queued', 'a in review still holds its builder');
+  assert.deepEqual(kinds(reconcile(b, ctx())), ['summary:a', 'summary:b'], 'both ready at once');
+  assert.equal(b.features.c.state, 'queued', 'features in review still hold their builders');
   ev(b, 'merged a');
-  assert.deepEqual(kinds(reconcile(b, ctx())), ['builder-c:build:c']);
+  assert.deepEqual(kinds(reconcile(b, ctx())), ['builder-c:build:c', 'builder-b:sync:b'], 'c starts; b (in review) syncs with the new base');
 });
 
 test('check failure → fix rounds → architect → resolved → fix again', () => {
@@ -82,18 +84,22 @@ test('check failure → fix rounds → architect → resolved → fix again', ()
   }
   assert.deepEqual(kinds(ev(b, 'checked a T1 fail /log')), []);
   assert.equal(b.features.a.tasks.T1.state, 'escalated');
-  assert.deepEqual(kinds(reconcile(b, ctx())), ['architect:resolve:a']);
-  assert.deepEqual(kinds(ev(b, 'resolved a T1: acceptance used the wrong locale; corrected')), ['builder-a:fix:a']);
+  assert.deepEqual(kinds(reconcile(b, ctx())), ['architect-a:resolve:a']);
+  const out = ev(b, 'resolved a T1: acceptance used the wrong locale; corrected');
+  assert.deepEqual(kinds(out), ['builder-a:fix:a']);
+  assert.ok(out.some((x) => x.do === 'stop' && x.agent === 'architect-a'), 'its architect is done');
   assert.equal(b.features.a.tasks.T1.round, 0);
 });
 
-test('no architect running → straight to you; dispatcher shows blocked', () => {
+test('architect escalates → you; dispatcher shows blocked', () => {
   const b = board(['a', ['T1']]);
-  const c = ctx({ shared: { reviewer: true, architect: false } });
-  reconcile(b, c);
-  const out = ev(b, 'disputed a T1: frozen test contradicts spec', c);
+  reconcile(b, ctx());
+  ev(b, 'disputed a T1: frozen test contradicts spec');
+  assert.deepEqual(kinds(reconcile(b, ctx())), ['architect-a:resolve:a']);
+  const out = ev(b, 'escalated a T1: the human wants to rethink it');
   assert.equal(b.features.a.state, 'needs-you');
   assert.ok(out.some((x) => x.do === 'notify'));
+  assert.ok(out.some((x) => x.do === 'stop' && x.agent === 'architect-a'));
   assert.equal(attentionState(b), 'blocked');
 });
 
@@ -110,7 +116,7 @@ test('review blockers → fix round, re-review since the pre-fix head; exhausted
     ev(b, 'review a: 1 blockers'); ev(b, 'qa a: pass');
     if (r === 1) { reconcile(b, ctx({ head: () => 'h2' })); ev(b, 'done a fix z2'); reconcile(b, ctx()); ev(b, 'review a: 1 blockers'); ev(b, 'qa a: pass'); break; }
   }
-  assert.deepEqual(kinds(reconcile(b, ctx())), ['architect:resolve:a']);
+  assert.deepEqual(kinds(reconcile(b, ctx())), ['architect-a:resolve:a']);
   assert.deepEqual(kinds(reconcile(b, ctx())), [], 'not escalated twice');
 });
 
@@ -159,10 +165,13 @@ test('agent blocked → attention; crashed agent with a job is restarted once, t
   ev(b, 'agent builder-a exited');
   assert.equal(b.features.a.state, 'needs-you');
   assert.match(b.features.a.attention, /crashed twice/);
-  assert.deepEqual(ev(board(['z', []]), 'agent reviewer exited').filter((x) => x.do === 'restart'), [], 'idle agents are not restarted');
+  assert.deepEqual(ev(board(['z', []]), 'agent reviewer-z exited').filter((x) => x.do === 'restart'), [], 'idle agents are not restarted');
+  const r = board(['r', ['T1']]);
+  reconcile(r, ctx()); ev(r, 'done r T1 x'); ev(r, 'checked r T1 pass /l'); reconcile(r, ctx());
+  assert.deepEqual(ev(r, 'agent reviewer-r exited')[0], { do: 'restart', agent: 'reviewer-r', slug: 'r' }, 'a reviewer mid-review is restarted');
 });
 
-test('merged feature that needed fixes → architect learn job when free; clean feature → none', () => {
+test('merged feature that needed fixes → architect learn job, one at a time; clean feature → none', () => {
   const b = board(['a', ['T1']], ['b', ['T1']]);
   reconcile(b, ctx());
   ev(b, 'done a T1 x'); ev(b, 'checked a T1 fail /l'); ev(b, 'done a T1 y'); ev(b, 'checked a T1 pass /l');
@@ -170,8 +179,8 @@ test('merged feature that needed fixes → architect learn job when free; clean 
   ev(b, 'merged a'); ev(b, 'merged b');
   assert.equal(b.features.a.learn, 'pending');
   assert.equal(b.features.b.learn, undefined);
-  assert.deepEqual(kinds(reconcile(b, ctx())), ['architect:learn:a']);
-  assert.deepEqual(kinds(reconcile(b, ctx())), [], 'architect busy');
+  assert.deepEqual(kinds(reconcile(b, ctx())), ['architect-a:learn:a']);
+  assert.deepEqual(kinds(reconcile(b, ctx())), [], 'one learn at a time');
   ev(b, 'learned a: 1 new, 0 merged');
   assert.equal(b.features.a.learn, 'done');
 });
@@ -190,4 +199,27 @@ test('ready + merge policy allows it → automerge instead of asking you; not al
   const out2 = toReview(b2, 'b', big);
   assert.ok(!out2.some((x) => x.do === 'automerge'));
   assert.match(out2.find((x) => x.do === 'notify').text, /ready for your review/);
+});
+
+test('auto-start: ready features queue themselves in order; an overlap holds one back until the other is done', () => {
+  const b = board();
+  const add = (slug, files, since) => {
+    const f = newFeature(slug, slug, 'quick', 'ready');
+    f.ready_since = since; f.worktree = `/wt/${slug}`;
+    f.tasks.T1 = newTask('t', 'queued', { files });
+    b.features[slug] = f;
+  };
+  add('x', ['src/a.ts'], '2026-12-02T10:00:01Z');
+  add('y', ['src/a.ts'], '2026-12-02T10:00:02Z');
+  add('z', ['src/z.ts'], '2026-12-02T10:00:03Z');
+  assert.deepEqual(kinds(reconcile(b, ctx())), [], 'manual start: nothing moves');
+  const out = reconcile(b, ctx({ autoStart: true, maxParallel: 3 }));
+  assert.deepEqual(kinds(out), ['builder-x:build:x', 'builder-z:build:z']);
+  assert.equal(b.features.y.state, 'ready');
+  assert.match(b.features.y.held, /waits for x \(src\/a.ts\)/);
+  assert.deepEqual(kinds(reconcile(b, ctx({ autoStart: true, maxParallel: 3 }))), [], 'still held');
+  ev(b, 'merged x');
+  assert.deepEqual(kinds(reconcile(b, ctx({ autoStart: true, maxParallel: 3 }))), ['builder-y:build:y']);
+  assert.equal(b.features.y.held, null);
+  assert.deepEqual(parseReport('ready y'), { kind: 'ready', slug: 'y' });
 });

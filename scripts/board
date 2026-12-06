@@ -64,11 +64,18 @@ runMain(() => {
       if (sub === 'add') {
         if (!opt.title) fail('--title required');
         const f = newFeature(slug, opt.title, opt.lane, opt.state);
+        if (f.state === 'ready') f.ready_since = now();
         withBoard(project, (b) => { if (b.features[slug]) fail(`feature ${slug} exists`); b.features[slug] = f; });
         for (const d of ['runs', 'jobs']) fs.mkdirSync(path.join(featureDir(project, slug), d), { recursive: true });
+        if (f.state === 'ready') appendInbox(project, { from: 'board', line: `ready ${slug}` });
         return console.log(featureDir(project, slug));
       }
-      if (sub === 'set') return withBoard(project, (b) => assign(feature(b, slug), pairs, FEATURE_KEYS, FEATURE_STATES));
+      if (sub === 'set') {
+        withBoard(project, (b) => assign(feature(b, slug), pairs, FEATURE_KEYS, FEATURE_STATES));
+        // Ready: tell the dispatcher now (with [run] auto_start it queues the feature), not at its next tick.
+        if (pairs.includes('state=ready')) appendInbox(project, { from: 'board', line: `ready ${slug}` });
+        return;
+      }
       if (sub === 'get') return console.log(JSON.stringify(feature(readBoard(project), slug), null, 2));
       return fail('feature add|set|get');
     }

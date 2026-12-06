@@ -49,5 +49,5 @@ runMain(() => {
   const next = setKey(fs.readFileSync(file, 'utf8'), key, rest.join(' '));
   normalizeConfig(parseToml(next)); // refuse anything that wouldn't load
   fs.writeFileSync(file, next.endsWith('\n') ? next : `${next}\n`);
-  console.log(`${key} = ${tomlValue(rest.join(' '))} in .foundry.toml (the dispatcher picks it up when restarted: /fy:up does that)`);
+  console.log(`${key} = ${tomlValue(rest.join(' '))} in .foundry.toml (the dispatcher uses it from its next event)`);
 });

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Dispatcher end to end, solo flow, with fake agents in real hc terminals (needs hc; no Herdr window, no LLM, no network).
-# Two features on two builders (each crashes once and is restarted), shared reviewer (one blocker → fix round),
+# Two features on two builders (each crashes once and is restarted), each with its own reviewer started on demand
+# (the first review finds one blocker → fix round),
 # verify as a script → both ready for review → merge alpha locally → beta syncs → your annotator review on beta → fix round →
 # back in review → merge beta. Cleanup: spaces, worktrees and merged branches gone.
 set -euo pipefail
@@ -31,15 +32,9 @@ for f in alpha beta; do
   $B task add $f T1 --title "t1" --contract '{"acceptance":["true"]}'
 done
 
-start() { # name mode argv...
-  local name=$1 mode=$2; shift 2
-  local t; t=$(hc run --bg --no-parent --json --name "e2e-$name-$$" --cwd "$R" -- env FAKE_MODE="$mode" FOUNDRY_HOME="$FOUNDRY_HOME" FOUNDRY_WORKTREES="$FOUNDRY_WORKTREES" "$@" | jq -r .address)
-  ids+=("$t"); echo "\"$name\": {\"terminal\": \"$t\"}"
-}
-{ echo '{'; start reviewer review-blocker-once node "$S/scripts/test/fake-agent.mjs"; echo '}'; } > "$FOUNDRY_HOME/$P/crew.json"
-# builders are started per feature by the dispatcher (space open); here: fake agents, no Herdr window
-export FOUNDRY_NO_HERDR=1 FOUNDRY_BUILDER_CMD="[\"env\",\"FAKE_MODE=die-once\",\"node\",\"$S/scripts/test/fake-agent.mjs\"]"
-D=$(hc run --bg --no-parent --json --name "e2e-dispatch-$$" --cwd "$R" -- env FOUNDRY_HOME="$FOUNDRY_HOME" FOUNDRY_WORKTREES="$FOUNDRY_WORKTREES" FOUNDRY_NO_HERDR=1 FOUNDRY_BUILDER_CMD="$FOUNDRY_BUILDER_CMD" node "$S/scripts/dispatch" | jq -r .address)
+# the crew is started per feature, on demand, by the dispatcher (space open); here: fake agents, no Herdr window
+export FOUNDRY_NO_HERDR=1 FOUNDRY_CREW_CMD="[\"env\",\"FAKE_MODE=die-once,review-blocker-once\",\"node\",\"$S/scripts/test/fake-agent.mjs\"]"
+D=$(hc run --bg --no-parent --json --name "e2e-dispatch-$$" --cwd "$R" -- env FOUNDRY_HOME="$FOUNDRY_HOME" FOUNDRY_WORKTREES="$FOUNDRY_WORKTREES" FOUNDRY_NO_HERDR=1 FOUNDRY_CREW_CMD="$FOUNDRY_CREW_CMD" node "$S/scripts/dispatch" | jq -r .address)
 ids+=("$D")
 
 until_state alpha review; until_state beta review
@@ -47,6 +42,7 @@ for i in $(seq 1 10); do [ -f "$FOUNDRY_HOME/$P/features/alpha/runs/summary.md" 
 [ -f "$FOUNDRY_HOME/$P/features/alpha/runs/summary.md" ] || { echo "FAIL: no summary for alpha"; exit 1; }
 [ "$(grep -c "restarted with" "$FOUNDRY_HOME/$P/dispatch.log")" = 2 ] || { echo "FAIL: expected both crashed builders to be restarted"; exit 1; }
 jq -e '[.features[] | .round] | add == 1' "$FOUNDRY_HOME/$P/board.json" >/dev/null || { echo "FAIL: expected exactly one review fix round"; exit 1; }
+for f in alpha beta; do grep -q "reviewer-$f ← review $f" "$FOUNDRY_HOME/$P/dispatch.log" || { echo "FAIL: no reviewer-$f started for $f"; exit 1; }; done
 
 # merge alpha (you) → its space/worktree/branch go; beta syncs and comes back for review
 "$S/scripts/merge" alpha | tail -1
@@ -57,7 +53,7 @@ until_state beta review
 for i in $(seq 1 20); do [ ! -d "$FOUNDRY_WORKTREES/$P/foundry-alpha" ] && [ -z "$(git branch --list foundry/alpha)" ] && break; sleep 1; done
 [ ! -d "$FOUNDRY_WORKTREES/$P/foundry-alpha" ] || { echo "FAIL: alpha worktree not removed"; exit 1; }
 [ -z "$(git branch --list foundry/alpha)" ] || { echo "FAIL: merged branch foundry/alpha not deleted"; exit 1; }
-jq -e 'has("builder-alpha") | not' "$FOUNDRY_HOME/$P/crew.json" >/dev/null || { echo "FAIL: builder-alpha not stopped"; exit 1; }
+jq -e 'has("builder-alpha") or has("reviewer-alpha") | not' "$FOUNDRY_HOME/$P/crew.json" >/dev/null || { echo "FAIL: alpha's builder/reviewer not stopped"; exit 1; }
 git log --merges --format=%s -1 | grep -q "Feature alpha (foundry: alpha)" || { echo "FAIL: merge commit message"; exit 1; }
 
 # your annotator review on beta → fix round → back in review → merge

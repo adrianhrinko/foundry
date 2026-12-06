@@ -16,7 +16,7 @@ import { effort, effortLines } from './lib/usage.mjs';
 const S = import.meta.dirname;
 const repo = mainRepo();
 const project = path.basename(repo);
-const cfg = loadConfig(repo);
+let cfg = loadConfig(repo); // re-read on every event (ctx), so /fy:config changes apply without a restart
 const logFile = path.join(projectDir(project), 'dispatch.log');
 const stateFile = path.join(projectDir(project), 'dispatch.state.json');
 
@@ -27,7 +27,7 @@ const C = { dim: '\x1b[2m', reset: '\x1b[0m', bold: '\x1b[1m', red: '\x1b[31m', 
 const MARK = { '←': C.cyan, '→': C.blue, '✓': C.green, '✗': C.red, '⚠': C.yellow + C.bold, '?': C.magenta, '·': C.dim };
 const paint = (text) => text
   .replace(/https?:\/\/\S+/g, (u) => `${C.blue}\x1b[4m${u}\x1b[24m${C.reset}`)
-  .replace(/\b((?:builder-[\w-]+)|architect|reviewer|verify|check|merge)\b/g, `${C.magenta}$1${C.reset}`)
+  .replace(/\b((?:(?:builder|reviewer|architect)-[\w-]+)|verify|check|merge)\b/g, `${C.magenta}$1${C.reset}`)
   .replace(/(#\d+)/g, `${C.bold}$1${C.reset}`)
   .replace(/\b(pass|PASS)\b/g, `${C.green}$1${C.reset}`).replace(/\b(fail|FAIL|blockers?)\b/g, `${C.red}$1${C.reset}`);
 function log(text, mark = '·') {
@@ -45,9 +45,9 @@ function status(state) {
 const crew = () => { try { return JSON.parse(fs.readFileSync(path.join(projectDir(project), 'crew.json'), 'utf8')); } catch { return {}; } };
 const alive = (t) => { try { return JSON.parse(execFileSync('hc', ['get', '--json', t], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })).state === 'live'; } catch { return false; } };
 function ctx() {
-  const c = crew();
-  const up = Object.fromEntries(Object.entries(c).filter(([n, v]) => n !== 'dispatcher' && v.terminal && alive(v.terminal)).map(([n]) => [n, true]));
+  try { cfg = loadConfig(repo); } catch (e) { log(`.foundry.toml: ${e.message} (keeping the last good settings)`, '✗'); }
   return {
+    autoStart: cfg.run.auto_start,
     maxRounds: cfg.max_fix_rounds ?? 2,
     maxParallel: Number(cfg.builders || 2),
     mergePolicy: cfg.merge,
@@ -59,7 +59,6 @@ function ctx() {
         return { lines: rows.reduce((n, [a, d]) => n + (Number(a) || 0) + (Number(d) || 0), 0), files: rows.map((r) => r[2]) };
       } catch { return null; }
     },
-    shared: { reviewer: !!up.reviewer, architect: !!up.architect },
     head: (slug) => {
       const wt = readBoard(project).features[slug]?.worktree;
       try { return execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: wt, encoding: 'utf8' }).trim(); } catch { return null; }
@@ -105,7 +104,11 @@ async function perform(a) {
       const file = r.out.split('\n').at(-1);
       remember(a.agent, a.slug, file);
       opened(a.agent, a.slug, a.kind);
-      const sent = await run(path.join(S, 'crew'), ['job', a.agent, file]);
+      // Running (a builder, a reviewer re-reviewing): send it. Otherwise start it with the job as its first message.
+      const c = crew()[a.agent];
+      const sent = c?.terminal && alive(c.terminal)
+        ? await run(path.join(S, 'crew'), ['job', a.agent, file])
+        : await run(path.join(S, 'space'), ['open', a.slug, '--agent', a.agent, '--job', file, ...(a.kind === 'learn' ? ['--project'] : [])]);
       if (sent.code) return log(`${a.agent} didn't get ${a.kind} ${a.slug}: ${sent.out}`, '✗');
       return log(`${a.agent} ← ${a.kind} ${a.slug}`, '→');
     }
@@ -122,9 +125,8 @@ async function perform(a) {
     case 'restart': {
       const last = readBoard(project).lastjob?.[a.agent];
       if (!last) return log(`${a.agent}: no job to resend`, '✗');
-      const r = a.agent.startsWith('builder-')
-        ? await run(path.join(S, 'space'), ['open', a.slug, '--job', last.file])
-        : await run(path.join(S, 'crew'), ['up', '--only', a.agent]).then(async (up) => (up.code ? up : run(path.join(S, 'crew'), ['job', a.agent, last.file])));
+      const learn = readBoard(project).features[a.slug]?.learn === 'running' && a.agent.startsWith('architect-');
+      const r = await run(path.join(S, 'space'), ['open', a.slug, '--agent', a.agent, '--job', last.file, ...(learn ? ['--project'] : [])]);
       return log(r.code ? `${a.agent}: restart failed: ${r.out}` : `${a.agent} restarted with ${path.basename(last.file)}`, r.code ? '✗' : '→');
     }
     case 'start': {
@@ -167,7 +169,7 @@ async function perform(a) {
       log(line.replace(/ → .*/, ''), r.code ? '✗' : '✓');
       return handle(`qa ${a.slug}: ${r.code ? 'fail' : 'pass'}`, 'verify');
     }
-    case 'clear': return run(path.join(S, 'crew'), ['clear', a.agent]);
+    case 'stop': return run(path.join(S, 'space'), ['stop', a.agent]);
     case 'cleanup': {
       const sp = await run(path.join(S, 'space'), ['close', a.slug]);
       log(sp.out.split('\n').at(-1));

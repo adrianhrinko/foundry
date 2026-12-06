@@ -54,7 +54,7 @@ Use Explore subagents for heavy reading, so your own context stays small. Never 
 ## Red flags: stop if you think…
 | Thought | Reality |
 |---|---|
-| "The test is flaky, I'll skip it" | Report `blocked` with the output path. |
+| "The test is flaky, I'll skip it" | Report `blocked <slug> <task>: <why> → <output path>`. |
 | "Easier to adjust the test" | Frozen tests are the spec. Report `disputed`. |
 | "I'll fix this unrelated thing too" | Out of scope. Leave a board note instead. |
 | "It works, no need to run acceptance" | Run it. The check script will anyway. |

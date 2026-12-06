@@ -43,6 +43,7 @@ export default class FoundryBoard extends View {
     this.board = parse(await readTextFile(`${this.dir}/board.json`), null);
     this.crew = parse(await readTextFile(`${this.dir}/crew.json`), {});
     this.app = parse(await readTextFile(`${this.dir}/app.json`), null);
+    this.autoStart = !/^\s*auto_start\s*=\s*false/m.test((await readTextFile(`${this.repo}/.foundry.toml`)) ?? "");
     const log = (await readTextFile(`${this.dir}/dispatch.log`)) ?? "";
     this.log = log.trim().split("\n").slice(-4).map((l) => l.replace(/^\S+ /, ""));
     if (this.page) {
@@ -79,6 +80,7 @@ export default class FoundryBoard extends View {
       .child(div().text_size(13).text_color(t.foreground).font_semibold().child(`${alert ? "⚠ " : ""}${f.title}`))
       .child(div().text_size(11.5).text_color(t.muted).truncate().child(sub || f.slug))
       .when(inReview, (el) => el.child(div().text_size(11.5).text_color(t.idle).child("ready for your review →")))
+      .when(f.state === "ready" && Boolean(f.held), (el) => el.child(div().text_size(11.5).text_color(t.blocked).truncate().child(`⏸ ${f.held}`)))
       .when(tasks.length > 0, (el) => el.child(h_flex().gap(6).items_center()
         .child(h_flex().flex_1().h(4).rounded(2).bg(t.border)
           .child(div().h(4).rounded(2).bg(done === tasks.length ? t.idle : t.working).w(Math.max(4, Math.round((done / tasks.length) * 120)))))
@@ -121,8 +123,9 @@ export default class FoundryBoard extends View {
         .when(f.state === "idea", (e) => e.child(this.btn(t, "spec", "Spec in lead", () => this.act("Spec", `${s}/crew`, ["lead", `/fy:spec ${f.slug}`]), true)))
         .when(f.state === "specced", (e) => e.child(this.btn(t, "plan", "Plan in lead", () => this.act("Plan", `${s}/crew`, ["lead", `/fy:plan ${f.slug}`]), true)))
         .when(["specced", "planning", "planned"].includes(f.state) && Object.keys(f.tasks || {}).length > 0, (e) =>
-          e.child(this.btn(t, "ready", "Mark ready", () => this.markReady(f))))
-        .when(f.state === "ready", (e) => e.child(this.btn(t, "start", this.confirmStart === f.slug ? "Start anyway" : "Start", () => this.start(f), true)))
+          e.child(this.btn(t, "ready", "Approve plan", () => this.markReady(f), true)))
+        .when(f.state === "ready" && (!this.autoStart || Boolean(f.held)), (e) => e.child(this.btn(t, "start",
+          f.held || this.confirmStart === f.slug ? "Start anyway" : "Start", () => this.start(f), true)))
         .when(!["done", "dropped"].includes(f.state) && !this.editing, (e) => e.child(this.btn(t, "edit", "Edit", () => this.startEditing(f))))
         .when(Boolean(f.worktree), (e) => e.child(this.btn(t, "review", "Review", () => this.act("Review", `${s}/review`, [f.slug]), f.state === "review")))
         .when(f.state === "review", (e) => e.child(this.btn(t, "merge", this.confirmMerge === f.slug ? "Confirm: merge" : "Merge", (_e, ecx) => {
@@ -140,6 +143,7 @@ export default class FoundryBoard extends View {
       .child(h_flex().px(14).pt(4).gap(8).text_size(12).text_color(t.muted)
         .child(`${f.slug} · ${f.lane}${f.branch ? ` · ${f.branch}` : ""}`)
         .when(Boolean(f.attention), (e) => e.child(div().text_color(t.blocked).child(`⚠ ${f.attention}`)))
+        .when(f.state === "ready" && Boolean(f.held), (e) => e.child(div().text_color(t.blocked).child(`⏸ ${f.held}`)))
         .when(Boolean(this.msg), (e) => e.child(div().text_color(t.foreground).child(this.msg))))
       .child(h_flex().px(8).pt(6)
         .child(tab("brief", "Brief"))
@@ -170,9 +174,11 @@ export default class FoundryBoard extends View {
     return L.join("\n");
   }
 
-  // Tasks you wrote or changed yourself (Edit) count as the approved plan.
+  // Approves the tasks on the Brief (the architect's, or yours from Edit) as the plan; the planning architect is done.
+  // With [run] auto_start the dispatcher starts the feature right away.
   async markReady(f) {
     const b = `${this.scripts}/board`;
+    await exec(`${this.scripts}/space`, ["stop", `architect-${f.slug}`], { cwd: this.repo }).catch(() => null);
     const r = await exec(b, ["plan", f.slug], { cwd: this.repo }).catch((e) => ({ code: 1, stderr: String(e) }));
     if (r.code !== 0) { this.msg = `Mark ready: ${(r.stderr || "").trim().split("\n").at(-1)}`; this.dirty = true; return; }
     this.act("Mark ready", b, ["feature", "set", f.slug, "state=ready"]);
@@ -180,7 +186,7 @@ export default class FoundryBoard extends View {
 
   // Start queues the feature; on a file overlap with work in progress it asks for a second click.
   async start(f) {
-    const force = this.confirmStart === f.slug;
+    const force = this.confirmStart === f.slug || Boolean(f.held);
     this.confirmStart = null;
     await this.act("Start", `${this.scripts}/start`, force ? [f.slug, "--force"] : [f.slug]);
     if (!force && this.msg?.includes("Start again")) this.confirmStart = f.slug;

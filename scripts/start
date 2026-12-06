@@ -5,12 +5,9 @@
 // which and exits 3; --force queues it anyway. The dispatcher starts it when a builder slot is free.
 import path from 'node:path';
 import { fail, mainRepo, runMain } from './lib/common.mjs';
-import { readBoard, withBoard, feature } from './lib/store.mjs';
+import { readBoard, withBoard, feature, overlapsInProgress, overlapText } from './lib/store.mjs';
 import { alive, crewState } from './lib/agents.mjs';
 
-const ACTIVE = ['queued', 'building', 'needs-you', 'review'];
-const files = (f) => Object.values(f.tasks).flatMap((t) => t.contract.files);
-const near = (a, b) => a === b || a.startsWith(b.replace(/\/?$/, '/')) || b.startsWith(a.replace(/\/?$/, '/'));
 
 runMain(() => {
   const slug = process.argv[2] || fail('usage: start <slug> [--force]');
@@ -19,15 +16,13 @@ runMain(() => {
   const f = feature(board, slug);
   if (f.state !== 'ready') fail(`${slug} is ${f.state}, not ready`);
   if (!Object.keys(f.tasks).length) fail(`${slug} has no tasks yet`);
-  const mine = files(f);
-  const overlaps = Object.values(board.features).filter((o) => o.slug !== slug && ACTIVE.includes(o.state))
-    .map((o) => [o.slug, [...new Set(files(o).filter((x) => mine.some((y) => near(x, y))))]]).filter(([, xs]) => xs.length);
+  const overlaps = overlapsInProgress(board, f);
   if (overlaps.length && !process.argv.includes('--force')) {
-    console.log(`overlaps ${overlaps.map(([s, xs]) => `${s} (${xs.slice(0, 3).join(', ')})`).join('; ')}: Start again to queue anyway`);
+    console.log(`overlaps ${overlapText(overlaps)}: Start again to queue anyway`);
     process.exitCode = 3;
     return;
   }
-  withBoard(project, (b) => Object.assign(feature(b, slug), { state: 'queued', queued_at: new Date().toISOString() }));
+  withBoard(project, (b) => Object.assign(feature(b, slug), { state: 'queued', queued_at: new Date().toISOString(), held: null }));
   const position = Object.values(readBoard(project).features).filter((o) => o.state === 'queued').length;
   const { crew } = crewState(project);
   const on = crew.dispatcher?.terminal && alive(crew.dispatcher.terminal);

@@ -1,12 +1,14 @@
 // Dispatcher rules. Pure: they mutate the board passed in and return actions; the dispatcher executes them.
 //   applyEvent(b, ev, ctx) → actions     one report or internal event
 //   reconcile(b, ctx)      → actions     level-triggered: start whatever the board says is due
-// ctx: { maxRounds, maxParallel, shared: {reviewer, architect} (bool: running), head(slug) → sha,
-//        mergePolicy (cfg.merge), diffStat(slug) → {lines, files} | null }
+// ctx: { maxRounds, maxParallel, autoStart, head(slug) → sha, mergePolicy (cfg.merge), diffStat(slug) → {lines, files} | null }
+// The crew is per feature and started on demand: builder-<slug>, reviewer-<slug>, architect-<slug> (a job sent to an
+// agent that isn't running starts it, with the job as its first message).
 // Actions: {do:'start', slug, agent} (worktree + own Herdr space + builder with its build job) · {do:'job', agent, role, kind, slug, args}
 //          {do:'check', slug, task} · {do:'verify', slug} · {do:'summary', slug} · {do:'automerge', slug} · {do:'restart', agent, slug}
-//          {do:'cleanup', slug, agent} · {do:'clear', agent} · {do:'notify', text} · {do:'log', text}
+//          {do:'cleanup', slug, agent} · {do:'stop', agent} · {do:'notify', text} · {do:'log', text}
 import { mergeDecision } from './policy.mjs';
+import { overlapsInProgress, overlapText } from './store.mjs';
 
 const ACTIVE = ['building', 'review'];
 
@@ -17,18 +19,21 @@ export function parseReport(line) {
   if ((m = s.match(/^review (\S+): (\d+) blockers?/))) return { kind: 'review', slug: m[1], blockers: Number(m[2]) };
   if ((m = s.match(/^qa (\S+): (pass|fail)/))) return { kind: 'qa', slug: m[1], pass: m[2] === 'pass' };
   if ((m = s.match(/^(blocked|disputed|resolved|escalated) (\S+?)(?: (\S+?))?:\s*(.*)$/))) return { kind: m[1], slug: m[2], task: m[3] || null, why: m[4] };
+  // agents sometimes drop the colon (`blocked <slug> T1 /path/blocked-T1.md`): still route it, or the feature sits forever
+  if ((m = s.match(/^(blocked|disputed|resolved|escalated) (\S+) (T\d+)(?: (.*))?$/))) return { kind: m[1], slug: m[2], task: m[3], why: m[4] || '' };
+  if ((m = s.match(/^(blocked|disputed|resolved|escalated) (\S+)(?: (.*))?$/))) return { kind: m[1], slug: m[2], task: null, why: m[3] || '' };
   if ((m = s.match(/^feedback (\S+) (\S+)/))) return { kind: 'feedback', slug: m[1], file: m[2] };
   if ((m = s.match(/^(merged|closed) (\S+)/))) return { kind: m[1], slug: m[2] };
   if ((m = s.match(/^checked (\S+) (\S+) (pass|fail) (\S+)/))) return { kind: 'checked', slug: m[1], task: m[2], pass: m[3] === 'pass', log: m[4] };
   if ((m = s.match(/^agent (\S+) (\S+)/))) return { kind: 'agent', agent: m[1], status: m[2] };
   if ((m = s.match(/^conflict (\S+)/))) return { kind: 'conflict', slug: m[1] };
   if ((m = s.match(/^learned ([^\s:]+)/))) return { kind: 'learned', slug: m[1] };
+  if ((m = s.match(/^ready (\S+)$/))) return { kind: 'ready', slug: m[1] }; // from the board: reconcile now
   return null;
 }
 
-const busy = (b, agent) => b.agents[agent]?.busy || null;
-const take = (b, agent, slug) => { b.agents[agent] = { busy: slug, since: new Date().toISOString() }; };
-const free = (b, agent) => { if (b.agents[agent]) b.agents[agent].busy = null; };
+export const reviewerOf = (f) => `reviewer-${f.slug}`;
+export const architectOf = (f) => `architect-${f.slug}`;
 const note = (f, from, text) => f.notes.push({ at: new Date().toISOString(), from, text });
 const inflight = (f) => (f.inflight ||= { builder: null, reviewer: false, qa: false, architect: null });
 
@@ -37,8 +42,9 @@ function inFlight(b, agent) {
   for (const f of Object.values(b.features)) {
     const fl = f.inflight || {};
     if (agent === f.builder && fl.builder && ['building', 'review', 'needs-you'].includes(f.state)) return { slug: f.slug, kind: fl.builder, round: f.round };
-    if (agent === 'reviewer' && fl.reviewer) return { slug: f.slug, kind: 'review', round: f.round };
-    if (agent === 'architect' && fl.architect) return { slug: f.slug, kind: `resolve ${fl.architect}`, round: f.round };
+    if (agent === reviewerOf(f) && fl.reviewer) return { slug: f.slug, kind: 'review', round: f.round };
+    if (agent === architectOf(f) && fl.architect) return { slug: f.slug, kind: `resolve ${fl.architect}`, round: f.round };
+    if (agent === architectOf(f) && f.learn === 'running') return { slug: f.slug, kind: 'learn', round: 0 };
   }
   return null;
 }
@@ -50,11 +56,11 @@ function needsYou(f, why, actions) {
   actions.push({ do: 'notify', text: `${f.slug} needs you: ${why}` });
 }
 
-// Architect first; without an architect (or on a repeat escalation) straight to you.
+// The feature's architect first; on a repeat escalation straight to you.
 function escalate(b, f, target, why, ctx, actions) {
   const t = target === 'verify' ? null : f.tasks[target];
   const count = t ? (t.escalations = (t.escalations || 0) + 1) : (f.escalations = (f.escalations || 0) + 1);
-  if (!ctx.shared.architect || count > 2) return needsYou(f, `${target}: ${why}`, actions);
+  if (count > 2) return needsYou(f, `${target}: ${why}`, actions);
   if (t) t.state = 'escalated';
   (f.escalate ||= []).push({ target, why });
   actions.push({ do: 'log', text: `${f.slug} ${target} → architect: ${why}` });
@@ -119,9 +125,9 @@ export function applyEvent(b, ev, ctx) {
     }
     case 'review':
       f.review = { status: ev.blockers ? 'changes' : 'pass', blockers: ev.blockers };
-      fl.reviewer = false; free(b, 'reviewer');
-      actions.push({ do: 'clear', agent: 'reviewer' });
+      fl.reviewer = false; // the feature's reviewer stays (with its context) for re-reviews until the feature is done
       break;
+    case 'ready': break;
     case 'qa': // from scripts/verify, run by the dispatcher
       f.qa = { status: ev.pass ? 'pass' : 'fail' };
       fl.qa = false;
@@ -145,7 +151,8 @@ export function applyEvent(b, ev, ctx) {
       break;
     }
     case 'resolved': {
-      fl.architect = null; free(b, 'architect');
+      fl.architect = null;
+      actions.push({ do: 'stop', agent: architectOf(f) });
       if (f.state === 'needs-you') { f.state = 'building'; f.attention = null; }
       const target = ev.task || 'verify';
       const resolution = `runs/${target}/resolution.md`;
@@ -161,7 +168,8 @@ export function applyEvent(b, ev, ctx) {
       break;
     }
     case 'escalated':
-      fl.architect = null; free(b, 'architect');
+      fl.architect = null;
+      actions.push({ do: 'stop', agent: architectOf(f) });
       needsYou(f, `${ev.task || 'verify'}: ${ev.why}`, actions);
       break;
     case 'feedback': // your review, sent from the annotator (the builder saves it and reports it)
@@ -171,8 +179,8 @@ export function applyEvent(b, ev, ctx) {
       actions.push({ do: 'job', agent: f.builder, role: 'builder', kind: 'fix', slug: f.slug, args: ['--inputs', ev.file, '--note', 'the human\'s review (sent from the annotator): handle every comment and answer each in runs/feedback-<n>-reply.md', '--report', `done ${f.slug} fix <sha>`] });
       break;
     case 'learned':
-      f.learn = 'done'; free(b, 'architect');
-      actions.push({ do: 'clear', agent: 'architect' });
+      f.learn = 'done';
+      actions.push({ do: 'stop', agent: architectOf(f) });
       break;
     case 'merged':
     case 'closed': {
@@ -180,9 +188,9 @@ export function applyEvent(b, ev, ctx) {
       f.state = ev.kind === 'merged' ? 'done' : 'dropped';
       f.phase = null; f.builder = null;
       actions.push({ do: 'cleanup', slug: f.slug, agent });
-      actions.push({ do: 'notify', text: `${f.slug} ${ev.kind === 'merged' ? 'merged' : 'dropped'}; ${agent || 'builder'} stopped, space closed` });
+      actions.push({ do: 'notify', text: `${f.slug} ${ev.kind === 'merged' ? 'merged' : 'dropped'}; its crew stopped, space closed` });
       if (ev.kind === 'merged') for (const o of Object.values(b.features)) if (o !== f && ACTIVE.includes(o.state) && o.builder) o.needs_sync = true;
-      if (ev.kind === 'merged' && (f.lessons || f.decisions.length)) f.learn = 'pending'; // the architect distils it when free
+      if (ev.kind === 'merged' && (f.lessons || f.decisions.length)) f.learn = 'pending'; // an architect distils it (one at a time)
       break;
     }
   }
@@ -193,6 +201,21 @@ export function reconcile(b, ctx) {
   const actions = [];
   const live = Object.values(b.features);
   let running = live.filter((f) => (ACTIVE.includes(f.state) || f.state === 'needs-you') && f.builder).length;
+
+  // Auto-start ([run] auto_start): Ready features queue themselves in the order they became ready, unless they share
+  // files with work in progress; then they wait (f.held says why) and you can start them anyway.
+  if (ctx.autoStart) {
+    for (const f of live.filter((x) => x.state === 'ready' && Object.keys(x.tasks).length).sort((x, y) => (x.ready_since || x.created || '').localeCompare(y.ready_since || y.created || ''))) {
+      const ov = overlapsInProgress(b, f);
+      if (ov.length) {
+        const held = `waits for ${overlapText(ov)}: shared files`;
+        if (f.held !== held) { f.held = held; actions.push({ do: 'log', text: `${f.slug} ${held}` }); }
+        continue;
+      }
+      Object.assign(f, { state: 'queued', queued_at: new Date().toISOString(), held: null });
+      actions.push({ do: 'log', text: `${f.slug} queued (auto-start)` });
+    }
+  }
 
   // Start queued features, oldest first, while fewer than maxParallel are in progress.
   // Each gets its own builder (builder-<slug>) in its own Herdr space; it stays until the feature is merged.
@@ -235,13 +258,12 @@ export function reconcile(b, ctx) {
     }
   }
 
-  // Reviewer is shared: fix-round re-checks first, then oldest feature. Verify is a script: runs for all at once.
-  const order = building.filter((f) => f.phase === 'verify').sort((x, y) => (y.round - x.round) || (x.queued_at || '').localeCompare(y.queued_at || ''));
-  for (const f of order) {
+  // Each feature has its own reviewer and verify runs are scripts: all features in verify are checked at once.
+  for (const f of building.filter((x) => x.phase === 'verify')) {
     const fl = inflight(f);
-    if (!f.review && !fl.reviewer && ctx.shared.reviewer && !busy(b, 'reviewer')) {
-      fl.reviewer = true; take(b, 'reviewer', f.slug);
-      actions.push({ do: 'job', agent: 'reviewer', role: 'reviewer', kind: 'review', slug: f.slug, args: f.round && f.verify_since ? ['--since', f.verify_since] : [] });
+    if (!f.review && !fl.reviewer) {
+      fl.reviewer = true;
+      actions.push({ do: 'job', agent: reviewerOf(f), role: 'reviewer', kind: 'review', slug: f.slug, args: f.round && f.verify_since ? ['--since', f.verify_since] : [] });
     }
     if (!f.qa && !fl.qa) {
       fl.qa = true;
@@ -249,20 +271,20 @@ export function reconcile(b, ctx) {
     }
   }
 
-  // Escalations wait for a free architect.
+  // Escalations: the feature's own architect, one target at a time.
   for (const f of live) {
     const fl = inflight(f);
-    if (!(f.escalate || []).length || fl.architect || busy(b, 'architect') || !ctx.shared.architect) continue;
+    if (!(f.escalate || []).length || fl.architect) continue;
     const e = f.escalate.shift();
-    fl.architect = e.target; take(b, 'architect', f.slug);
-    actions.push({ do: 'job', agent: 'architect', role: 'architect', kind: 'resolve', slug: f.slug, args: ['--target', e.target, '--note', e.why] });
+    fl.architect = e.target;
+    actions.push({ do: 'job', agent: architectOf(f), role: 'architect', kind: 'resolve', slug: f.slug, args: ['--target', e.target, '--note', e.why] });
   }
 
-  // Learnings from merged features, when the architect has nothing more urgent.
+  // Learnings from merged features: one at a time, since they all edit learnings.md.
   for (const f of live.filter((x) => x.learn === 'pending')) {
-    if (!ctx.shared.architect || busy(b, 'architect') || live.some((x) => (x.escalate || []).length)) break;
-    f.learn = 'running'; take(b, 'architect', f.slug);
-    actions.push({ do: 'job', agent: 'architect', role: 'architect', kind: 'learn', slug: f.slug, args: [] });
+    if (live.some((x) => x.learn === 'running')) break;
+    f.learn = 'running';
+    actions.push({ do: 'job', agent: architectOf(f), role: 'architect', kind: 'learn', slug: f.slug, args: [] });
   }
 
   // Sync after another feature merged, once the builder is idle.

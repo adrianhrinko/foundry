@@ -44,7 +44,7 @@ flowchart LR
 | 🧪 **Nobody grades their own work** | Scripts run the checks, a separate agent reviews, your full suite runs. Then you. |
 | 🤖 **No LLM in the routing** | A plain Node dispatcher moves the work. Deterministic, testable, zero tokens. |
 | 📜 **Contracts, not vibes** | Each task has its files, its acceptance commands and tests it may not weaken. |
-| 🧵 **Parallel, but tidy** | Every feature gets its own worktree, builder and Herdr space. |
+| 🧵 **Parallel, but tidy** | Every feature gets its own worktree, Herdr space and crew, started only when needed. |
 | 🏠 **Local first** | No GitHub needed, no telemetry. Agents never push, never merge. |
 | 🧠 **It learns** | Mistakes become rules the next plan and review use. |
 | 🎚️ **Your autonomy dial** | Review everything, or let small safe changes merge themselves. |

@@ -12,7 +12,8 @@ a crew of Claude agents in Herdr builds, checks and reviews it in between.
  │  idea        │    │  interview → you │    │  architect → you     │     (quick: /fy:new --quick
  └──────────────┘    │  approve spec    │    │  approve tasks       │      = one contract, one "y")
                      └──────────────────┘    └──────────────────────┘
-                                                     │  /fy:run   (or /fy:go = all of the above in one go)
+                                                     │  starts by itself ([run] auto_start; held while it shares
+                                                     │  files with work in progress) · or /fy:run · /fy:go = all
                                                      ▼
  EXECUTE (the crew, by itself)                     QUEUED ── waits for a free slot (builders = N)
  ┌──────────────────────────────────────────────────────────────────────────────────────────┐
@@ -44,7 +45,7 @@ The second one can be automated per project or feature with the merge policy (se
 |---|---|
 | **Setup and crew** | |
 | `/fy:setup` | Once per repo: detects your stack, writes `.foundry.toml`, offers herdr-annotator, starts the crew. |
-| `/fy:up` | Starts what's missing: dispatcher, architect, reviewer, builders of features in progress; opens the board; names your tab `lead`. Running it again changes nothing. |
+| `/fy:up` | Starts what's missing: the dispatcher, and the agents features in progress need; opens the board; names your tab `lead`. Running it again changes nothing. |
 | `/fy:down` | Stops the crew (asks first if features are in progress). Worktrees and the board stay. |
 | `/fy:status` | Board, crew and the last dispatcher lines, in a few lines. |
 | `/fy:config [key [value]]` | Shows or changes a setting in `.foundry.toml` (e.g. `merge.auto quick`). |
@@ -53,7 +54,7 @@ The second one can be automated per project or feature with the merge policy (se
 | `/fy:spec <slug>` | Offers to split a big idea into several features, then interviews you (questions with recommended answers, until done or "enough"), writes the spec, asks you to approve. |
 | `/fy:plan <slug>` | The architect asks about open decisions, splits the spec into vertical slices (each with its spec criteria and checks); you approve or edit; the feature is ready. |
 | **Run** | |
-| `/fy:run <slug>… [--auto-merge \| --review]` | Queues ready features (warns about file overlaps). The dispatcher starts each in its own Herdr space. |
+| `/fy:run <slug>… [--auto-merge \| --review]` | Queues ready features (warns about file overlaps). Needed only with `auto_start = false`, or to start a held feature anyway. |
 | `/fy:go <change>` | Shortcut: triage → new (+ spec + plan if needed) → run. |
 | **Review and merge** | |
 | `/fy:review <slug> [--editor]` | Summary in chat + the annotator review tab in the feature's space (or the worktree in your editor). |
@@ -69,8 +70,9 @@ The second one can be automated per project or feature with the merge policy (se
 
 - **Board** (`board` tab): click a ticket for its page: **Brief** (the spec or idea, and every task's acceptance criteria,
   checks and files), **Overview** (summary: changes, checks, agent review, decisions, effort) and **Activity**.
-  Buttons by state: **Spec in lead** (idea) · **Plan in lead** (specced) · **Mark ready** (your own tasks, from Edit) ·
-  **Start** (ready; asks again on a file overlap) · **Edit** · **Review** · **Merge** (click twice) · **Try** · **Editor** · **Builder** · **Auto-merge**.
+  Buttons by state: **Spec in lead** (idea) · **Plan in lead** (specced) · **Approve plan** (the tasks on the Brief,
+  the architect's or your own from Edit) · **Start** (only when it doesn't start by itself, or is held: "Start anyway") ·
+  **Edit** · **Review** · **Merge** (click twice) · **Try** · **Editor** · **Builder** · **Auto-merge**.
 - **Spec in lead** / **Plan in lead** type `/fy:spec <slug>` / `/fy:plan <slug>` into your `lead` session (when it's idle)
   and switch to it: interviews and the architect's questions happen in chat, not on the board.
 - **Edit** turns the Brief into two editors, Spec (`spec.md`) and Tasks (`tasks.md`); **Save** applies the tasks to the
@@ -91,11 +93,12 @@ The second one can be automated per project or feature with the merge policy (se
 | `max_fix_rounds` | Automatic fix rounds before the architect (then you) is asked. |
 | `worktree_setup` | Commands run in each new worktree (copy env files from `$ROOT`, install deps). |
 | `[checks]` | Commands verify runs, in order, for every feature (build included). |
-| `[app] run`, `ready` | Your dev command for `/fy:try`; agents never run the app. |
+| `[app] run`, `ready`, `ports` | Your dev command for `/fy:try`; agents never run the app. `ports`: whatever listens on them is stopped before it starts (leftovers, apps started by hand); the tab warns if one goes down. |
 | `[lock] name`, `checks` | Machine-wide lock for fixed ports/emulators, shared by `try` and the listed checks. |
 | `[review] depth`, `editor` | `auto` (by lane) · `basic` · `deep`; editor for "Editor". |
 | `[merge] auto` | `never` (default) · `quick` · `always`: which features may merge without your review. |
 | `[merge] max_lines`, `review_paths`, `push` | Guardrails for auto-merge (size, sensitive paths); push the base branch after merges. |
+| `[run] auto_start` | `true` (default): Ready features start by themselves, in order; one that shares files with work in progress waits. `false`: you start them. |
 
 Auto-merge happens only when: the agent review approves, all checks pass, no agent decisions or disputes, ≤ 1 fix round,
 ≤ `max_lines`, nothing in `review_paths` touched. Otherwise the feature waits for you, with the reason.
@@ -105,10 +108,12 @@ Auto-merge happens only when: the agent review approves, all checks pass, no age
 | Who | What | Where |
 |---|---|---|
 | **lead** | your Claude session with these commands | your tab, named `lead` |
-| **dispatcher** | no-LLM script: routes reports, runs checks/verify, sends jobs, merges by policy, flags you (shows *blocked*) | `dispatcher` tab |
-| **architect** | plans tasks; first stop for disputes and stuck features; writes learnings | `architect` tab |
-| **reviewer** | reviews every feature before you see it | `reviewer` tab |
-| **builder-&lt;slug&gt;** | builds one feature, commits locally, never pushes or merges | the feature's own space |
+| **dispatcher** | no-LLM script, always on: routes reports, runs checks/verify, starts agents when there's a job, merges by policy, flags you (shows *blocked*) | `dispatcher` tab |
+| **builder-&lt;slug&gt;** | builds one feature, commits locally, never pushes or merges; from start to merge | the feature's own space |
+| **reviewer-&lt;slug&gt;** | reviews the feature before you see it; from its first review to merge (keeps its findings for re-reviews) | the feature's own space |
+| **architect-&lt;slug&gt;** | plans the feature (until you approve), unblocks it when stuck, writes its learnings after merge; stops after each | `architect · <slug>` tab while planning or learning, else the feature's space |
+
+The crew is per feature and started on demand, so features plan, build and review in parallel; nothing sits idle.
 
 Agents ask you before anything outside the repo, irreversible, or security-related, and ask you themselves, in their
 own tab, when a decision is yours: the architect about architecture and open trade-offs while planning or unblocking,
@@ -129,6 +134,6 @@ Your answers are recorded as decisions and show up in the review summary.
 |---|---|
 | Dispatcher shows *blocked* / board says "needs you" | `/fy:decide`, or answer the agent's prompt in its tab. |
 | Merge refused | Commit or stash your own changes in the main checkout, or switch it to the base branch; conflicts go back to the builder. |
-| An agent tab is gone | `/fy:up` (restarts it; builders get their last job again). |
+| An agent tab is gone | `/fy:up` (reopens builders, and any agent that died mid-job gets that job again). |
 | Review button says annotator missing | `/fy:setup` (installs it; needs Rust: `brew install rust`). |
 | Something odd | `/fy:status`, then `~/.foundry/<project>/dispatch.log`. |

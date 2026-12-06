@@ -25,6 +25,7 @@ build = "<cmd>"                    # always include the build when the project h
 [app]                              # only you start it, with /fy:try, in its own tab
 run = "<dev command>"
 ready = "<text it prints when up>" # optional
+ports = [<port>, …]                # optional: the ports it listens on; freed before it starts, watched while it runs
 
 [review]                           # optional: "Open in editor" on the board uses this (else cursor/code/zed)
 editor = "<cursor|code|zed|…>"
@@ -35,6 +36,9 @@ auto = "never"                     # "never" | "quick" (quick lane only) | "alwa
 max_lines = 150                    # bigger diffs always wait for you
 review_paths = ["**/auth/**", "**/*.rules", "**/.github/**", "**/migrations/**", "**/.env*"]   # touching these always waits
 push = false                       # push the base branch after a merge
+
+[run]
+auto_start = true                  # Ready features start by themselves; false: you start them (/fy:run, board Start)
 
 [lock]                             # only if checks or the app use fixed ports/emulators/a local DB
 name = "<shared name, e.g. firebase-emulators>"  # same name in every project that uses those ports
@@ -51,5 +55,5 @@ checks = ["<checks that need it, e.g. test>"]
    herdr-annotator (jakub-tucek, MIT): line comments in Herdr that go to the builder. Needs Rust (cargo); it checks
    GitHub for its updates once a day. Install? (y/n)". On y: `$F/annotator install` (if cargo is missing, tell the user
    `brew install rust` first). On n: reviews still work through Editor and the summary, just without line comments.
-5. `$F/crew up` and show the result (it also names this tab "lead" and opens the board): every agent should reply `ready`, and the dispatcher should be running.
+5. `$F/crew up` and show the result (it also names this tab "lead" and opens the board): the dispatcher should be running. Agents start per feature, when needed.
    Then say: `crew ready. /fy:go <small change>, or prepare work with /fy:new · review: /fy:review · merge: /fy:merge · undo: /fy:undo`.

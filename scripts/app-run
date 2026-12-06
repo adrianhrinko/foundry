@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 // Runs [app].run interactively in the visible "app · <slug>" tab (started by `try`). Holds the machine-wide
 // lock while the app runs, so verify's locked checks and other projects' apps wait instead of colliding.
+// With [app] ports: frees those ports first (stops whatever listens there: leftovers of an earlier run or an app
+// started by hand) and warns in the tab when one of them never comes up or goes down while the app runs.
+// On exit it stops every process the app started, including ones that outlived their parent (e.g. emulators).
 //   app-run <slug|main> <cwd>
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,8 +11,12 @@ import { spawn } from 'node:child_process';
 import { fail, mainRepo, loadConfig, runMain } from './lib/common.mjs';
 import { projectDir } from './lib/store.mjs';
 import { tryLock, unlock, holder } from './lib/lock.mjs';
+import { alive, descendants, listening, procTable, stopAll } from './lib/procs.mjs';
 
-runMain(() => {
+const dim = (t) => `\x1b[2m${t}\x1b[0m`;
+const warn = (t) => console.log(`\n\x1b[1;33m⚠ ${t}\x1b[0m\n`);
+
+runMain(async () => {
   const [slug, cwd] = process.argv.slice(2);
   if (!slug || !cwd) fail('usage: app-run <slug|main> <cwd>');
   const repo = mainRepo(cwd);
@@ -25,14 +32,54 @@ runMain(() => {
   fs.writeFileSync(state, JSON.stringify({ slug, cwd, terminal: process.env.HC_TERMINAL_ID || null, pid: process.pid, lock, since: new Date().toISOString() }));
   const done = () => { unlock(lock); try { if (JSON.parse(fs.readFileSync(state, 'utf8')).pid === process.pid) fs.rmSync(state); } catch {} };
 
-  console.log(`\x1b[2mfoundry · ${project} · ${slug} · ${cwd}\n$ ${cfg.app.run}\x1b[0m\n`);
+  console.log(dim(`foundry · ${project} · ${slug} · ${cwd}`));
+  const ports = cfg.app.ports;
+  const busy = listening(ports).filter((x) => x.pid !== process.pid);
+  if (busy.length) {
+    for (const x of busy) console.log(dim(`port ${x.port} is taken by pid ${x.pid} (${x.cmd}): stopping it`));
+    await stopAll(busy.flatMap((x) => [x.pid, ...descendants(x.pid)]));
+    const still = listening(ports);
+    if (still.length) { done(); fail(`ports still taken: ${still.map((x) => `${x.port} (pid ${x.pid} ${x.cmd})`).join(', ')}`); }
+  }
+  console.log(dim(`$ ${cfg.app.run}\n`));
+
+  // Everything the app starts, remembered so that processes which outlive their parent are still stopped.
+  const tracked = new Map(); // pid → command (guards against pid reuse)
+  const track = () => { const t = procTable(); for (const p of descendants(process.pid, t)) tracked.set(p, t.get(p).cmd); };
+  const leftovers = () => { const t = procTable(); return [...tracked].filter(([p, c]) => t.get(p)?.cmd === c).map(([p]) => p); };
+  const tracker = setInterval(track, 2000);
+
+  // Ports: warn when one never comes up, or goes down while the app runs (part of the app died).
+  const up = new Set(); const warned = new Set(); const started = Date.now();
+  const watcher = ports?.length && setInterval(() => {
+    const now = new Set(listening(ports).map((x) => x.port));
+    for (const p of ports) {
+      if (now.has(p)) { up.add(p); warned.delete(p); continue; }
+      if (warned.has(p)) continue;
+      if (up.has(p)) { warned.add(p); up.delete(p); warn(`port ${p} stopped listening: part of the app is down. Restart: try ${slug} --replace`); }
+      else if (Date.now() - started > 120000) { warned.add(p); warn(`port ${p} is not up after 2 min: part of the app did not start (see the output above)`); }
+    }
+  }, 5000);
+
+  let stopping = false;
+  const stop = async (sig) => {
+    if (stopping) return; stopping = true;
+    track();
+    try { child.kill(sig); } catch {}
+  };
   process.on('SIGINT', () => {}); // Ctrl+C is for the app; we stay to clean up
-  process.on('SIGTERM', () => { child.kill('SIGTERM'); });
-  process.on('SIGHUP', () => { child.kill('SIGHUP'); });
+  process.on('SIGTERM', () => stop('SIGTERM'));
+  process.on('SIGHUP', () => stop('SIGHUP'));
   const child = spawn(cfg.app.run, { cwd, shell: true, stdio: 'inherit' });
-  child.on('exit', (code, signal) => {
+  child.on('exit', async (code, signal) => {
+    clearInterval(tracker); if (watcher) clearInterval(watcher);
+    const left = leftovers().filter(alive);
+    if (left.length) {
+      console.log(dim(`\nstopping ${left.length} process(es) the app left running…`));
+      await stopAll(left);
+    }
     done();
-    console.log(`\n\x1b[2mapp stopped (${signal || `exit ${code}`}). Lock released.\x1b[0m`);
+    console.log(dim(`\napp stopped (${signal || `exit ${code}`}). Lock released.`));
     process.exit(0);
   });
 });

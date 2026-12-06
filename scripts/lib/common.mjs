@@ -63,6 +63,7 @@ export function loadConfig(repo) {
 // Generic, stack-agnostic config. Old flat keys (typecheck/lint/test/build, run_app/app_ready) still work.
 //   [checks]  name = "command"   run in file order by verify; all must pass
 //   [app]     run = "…"  ready = "text printed when up"     (only ever started by you, via /fy:try)
+//             ports = [8080, …]   freed before it starts (whatever listens there is stopped), watched while it runs
 //   [lock]    name = "…"  checks = ["test"]   machine-wide lock shared by the app and these checks
 export function normalizeConfig(raw) {
   const cfg = { base_branch: 'main', worktree_setup: [], max_fix_rounds: 2, builders: 2, ...raw };
@@ -72,12 +73,16 @@ export function normalizeConfig(raw) {
   }
   for (const [k, v] of Object.entries(cfg.checks)) if (typeof v !== 'string' || !v.trim()) fail(`.foundry.toml: checks.${k} must be a command string`);
   cfg.app = raw.app || (raw.run_app ? { run: raw.run_app, ready: raw.app_ready } : null);
+  if (cfg.app?.ports !== undefined && !(Array.isArray(cfg.app.ports) && cfg.app.ports.every((p) => Number.isInteger(p) && p > 0 && p < 65536))) fail('.foundry.toml: [app] ports must be a list of port numbers');
   cfg.lock = { name: null, checks: [], ...(raw.lock || {}) };
   if (cfg.lock.checks.length && !cfg.lock.name) cfg.lock.name = 'default';
   // [merge]: which features may merge without your review (see lib/policy.mjs). Default: none.
   cfg.merge = { auto: 'never', max_lines: 150, push: Boolean(raw.push_after_merge),
     review_paths: ['**/auth/**', '**/*.rules', '**/.github/**', '**/migrations/**', '**/.env*'], ...(raw.merge || {}) };
   if (!['never', 'quick', 'always'].includes(cfg.merge.auto)) fail('.foundry.toml: [merge] auto must be "never", "quick" or "always"');
+  // [run]: auto_start = true queues Ready features by itself (held back while they overlap work in progress).
+  cfg.run = { auto_start: true, ...(raw.run || {}) };
+  if (typeof cfg.run.auto_start !== 'boolean') fail('.foundry.toml: [run] auto_start must be true or false');
   return cfg;
 }
 

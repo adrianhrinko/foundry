@@ -75,7 +75,7 @@ export function renderSettings(project) {
   return file;
 }
 
-export const roleOf = (agent) => (agent.startsWith('builder-') ? 'builder' : agent);
+export const roleOf = (agent) => agent.match(/^(builder|reviewer|architect)-/)?.[1] ?? agent;
 
 // Environment for everything the crew runs (agents and the dispatcher). hc starts programs with the core's
 // environment, not ours, so foundry's settings are passed explicitly. Crew commits are authored by Claude.
@@ -84,11 +84,11 @@ export function crewEnv() {
   return [...pass, 'GIT_AUTHOR_NAME=Claude', 'GIT_AUTHOR_EMAIL=noreply@anthropic.com'];
 }
 
-// argv for a crew agent. Builders can be swapped for a test double with FOUNDRY_BUILDER_CMD (JSON argv).
+// argv for a crew agent. The crew can be swapped for a test double with FOUNDRY_CREW_CMD (JSON argv).
 export function agentArgv({ agent, project, repo, cfg, first }) {
   const role = roleOf(agent);
   const env = ['env', `FOUNDRY_AGENT=${agent}`, ...crewEnv()];
-  if (role === 'builder' && process.env.FOUNDRY_BUILDER_CMD) return [...env, ...JSON.parse(process.env.FOUNDRY_BUILDER_CMD), ...(first ? [first] : [])];
+  if (process.env.FOUNDRY_CREW_CMD) return [...env, ...JSON.parse(process.env.FOUNDRY_CREW_CMD), ...(first ? [first] : [])];
   const a = [...env, 'claude', '--agent', `fy:${role}`, '--permission-mode', 'auto',
     '--settings', renderSettings(project)]; // no --add-dir: it asks for folder trust every session; allow rules cover the worktrees
   if (!installed) a.push('--plugin-dir', ROOT);

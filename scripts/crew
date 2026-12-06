@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// The shared crew of one project, one tab each in the project's space: dispatcher (script), architect, reviewer.
-// Builders are per feature, in each feature's own space (scripts/space). Checks are scripts; the app is yours (try).
-//   crew up [--only a,b]     start what's missing, reopen builders of features in progress, name your tab "lead",
-//                            open the board. Idempotent: when everything runs, it changes nothing.
+// The crew of one project. Always on: the dispatcher (a script, in the project's space). Everything else is per
+// feature and started on demand (scripts/space): builder-, reviewer- and architect-<slug>. Checks are scripts; the
+// app is yours (try).
+//   crew up [--only a,b]     start the dispatcher if it's down, reopen what features in progress need, name your tab
+//                            "lead", open the board. Idempotent: when everything runs, it changes nothing.
 //   crew down [--only a,b]   stop (default: everything, builders included; worktrees and the board stay)
 //   crew ls                  agent → terminal, status
 //   crew job <agent> <file>  send "job <file>"; the file says how to report
@@ -18,7 +19,7 @@ import { fail, mainRepo, loadConfig, runMain } from './lib/common.mjs';
 import { readBoard } from './lib/store.mjs';
 import { ROOT, hc, hcJson, alive, herdr, projectSpace, crewState, agentArgv, crewEnv, label, termName } from './lib/agents.mjs';
 
-const SHARED = ['dispatcher', 'architect', 'reviewer'];
+const SHARED = ['dispatcher'];
 
 runMain(() => {
   const args = process.argv.slice(2);
@@ -40,7 +41,7 @@ runMain(() => {
       const space = projectSpace(repo);
       if (todo.length && !space && !process.env.FOUNDRY_NO_HERDR) console.error('crew: no Herdr space found for this session; running the crew in the background (hc ls)');
       for (const agent of todo) {
-        const pass = process.env.FOUNDRY_BUILDER_CMD ? [`FOUNDRY_BUILDER_CMD=${process.env.FOUNDRY_BUILDER_CMD}`] : [];
+        const pass = process.env.FOUNDRY_CREW_CMD ? [`FOUNDRY_CREW_CMD=${process.env.FOUNDRY_CREW_CMD}`] : [];
         const argv = agent === 'dispatcher' ? ['env', ...crewEnv(), ...pass, 'node', path.join(ROOT, 'scripts', 'dispatch')] : agentArgv({ agent, project, repo, cfg });
         let t = null;
         // One tab per shared agent, named after it, so Herdr's agents list reads "myapp · reviewer".
@@ -75,7 +76,7 @@ runMain(() => {
     case 'down': {
       const busy = Object.values(readBoard(project).features).filter((f) => ['building', 'review', 'needs-you'].includes(f.state));
       if (busy.length && !args.includes('--force') && (!only || only.some((a) => a.startsWith('builder-')))) {
-        fail(`features in progress: ${busy.map((f) => `${f.slug} (${f.state})`).join(', ')}. Their builders would lose their context. Use --force to stop anyway.`);
+        fail(`features in progress: ${busy.map((f) => `${f.slug} (${f.state})`).join(', ')}. Their agents would lose their context. Use --force to stop anyway.`);
       }
       for (const agent of Object.keys(crew).filter((a) => !only || only.includes(a))) {
         const t = crew[agent]?.terminal;

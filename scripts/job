@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-// Write a job file for a crew agent and send it (via `crew job`). Deterministic: no LLM tokens.
+// Write a job file for a crew agent and send it: to the agent if it runs (`crew job`), else start it with the job
+// as its first message (`space open`; plan and learn in a tab of the project's space). Deterministic: no LLM tokens.
+// Agents: builder-<slug>, reviewer-<slug>, architect-<slug> (--agent overrides).
 //   job builder   build|fix|sync <slug> [--agent builder-N] [--tasks T1,T2] [--inputs a,b] [--note ..] [--report line]
 //   job reviewer  review <slug> [--since sha]
 //   job architect plan    <slug>                 (prep: reports to the lead via --reply-to, default $HC_TERMINAL_ID)
@@ -12,6 +14,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fail, git, mainRepo, loadConfig, runMain } from './lib/common.mjs';
 import { readBoard, feature, featureDir, waves } from './lib/store.mjs';
+import { crewState, alive } from './lib/agents.mjs';
 
 const S = import.meta.dirname;
 const BOARD = path.join(S, 'board');
@@ -33,7 +36,7 @@ runMain(() => {
   const project = path.basename(repo);
   const cfg = loadConfig(repo);
   const f = feature(readBoard(project), slug);
-  const agent = opt.agent || (role === 'builder' ? f.builder : role) || fail('no builder assigned (--agent)');
+  const agent = opt.agent || (role === 'builder' ? f.builder : `${role}-${slug}`) || fail('no builder assigned (--agent)');
   const fdir = featureDir(project, slug);
   const runs = path.join(fdir, 'runs');
   const abs = (p) => (path.isAbsolute(p) ? p : path.join(fdir, p));
@@ -118,5 +121,7 @@ runMain(() => {
   fs.mkdirSync(runs, { recursive: true });
   fs.writeFileSync(file, text);
   if (opt.writeOnly) return console.log(file);
-  execFileSync(path.join(S, 'crew'), ['job', agent, file], { stdio: 'inherit' });
+  const { crew } = crewState(project);
+  if (crew[agent]?.terminal && alive(crew[agent].terminal)) execFileSync(path.join(S, 'crew'), ['job', agent, file], { stdio: 'inherit' });
+  else execFileSync(path.join(S, 'space'), ['open', slug, '--agent', agent, '--job', file, ...(['plan', 'learn'].includes(kind) ? ['--project'] : [])], { stdio: 'inherit' });
 });

@@ -41,15 +41,17 @@ const add = (t, u) => {
 };
 const zero = () => ({ input: 0, output: 0, cache_write: 0, cache_read: 0 });
 
-// f: board feature. repo: main checkout. Builders: their whole sessions in the feature worktree.
-// Shared agents (architect, reviewer): only messages inside this feature's job windows for them.
+// f: board feature. repo: main checkout. Sessions in the feature's worktree (its builder, reviewer and architect)
+// count whole. Sessions in the main checkout (architects planning or learning; older shared agents) count only
+// inside this feature's job windows.
 export function effort(repo, f) {
   const tokens = {};
   const windows = (f.jobs || []).filter((j) => j.sent);
-  const inWindow = (agent, at) => windows.some((j) => j.agent === agent && at >= j.sent && at <= (j.done || '9999'));
+  const roleOf = (agent) => agent.replace(/-.*$/, '');
+  const inWindow = (role, at) => windows.some((j) => roleOf(j.agent) === role && at >= j.sent && at <= (j.done || '9999'));
   if (f.worktree) {
-    for (const s of sessions(transcriptDir(f.worktree)).filter((x) => x.role === 'builder')) {
-      for (const m of messages(s.files)) add(tokens.builder ||= zero(), m.u);
+    for (const s of sessions(transcriptDir(f.worktree))) {
+      for (const m of messages(s.files)) add(tokens[s.role] ||= zero(), m.u);
     }
   }
   for (const s of sessions(transcriptDir(repo)).filter((x) => ['architect', 'reviewer'].includes(x.role))) {
@@ -57,7 +59,7 @@ export function effort(repo, f) {
   }
   const agent_ms = {};
   for (const j of windows) {
-    const role = j.agent.startsWith('builder-') ? 'builder' : j.agent;
+    const role = roleOf(j.agent);
     agent_ms[role] = (agent_ms[role] || 0) + (Date.parse(j.done || new Date().toISOString()) - Date.parse(j.sent));
   }
   const start = f.queued_at || f.created;
