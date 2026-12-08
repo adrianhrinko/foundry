@@ -12,4 +12,6 @@ You are the **lead**. Read `${CLAUDE_PLUGIN_ROOT}/skills/go/lead.md` first. `$F`
    With `--auto-merge`: `$F/board feature set <slug> auto_merge=yes` (it merges itself if it passes the policy's guardrails).
    Otherwise: `$F/board feature add <slug> --title "<title>" --lane <standard|full>` (state `idea`), plus a
    `$F/board note <slug> "<the idea in the user's words>"`.
-4. One line: `<slug> added (<state>). Next: /fy:spec <slug>` (or `/fy:run <slug>` when ready).
+4. `idea`: one line `<slug> added. Spec it now? (y/n)` → `spec` (lead.md § Continue).
+   `ready`: `<slug> ready: starts by itself` when `$F/config get run.auto_start` is true, else
+   `<slug> ready. Start it now? (y/n)` → `run`.

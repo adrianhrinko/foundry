@@ -22,4 +22,4 @@ You are the **lead**. `$F` = `${CLAUDE_PLUGIN_ROOT}/scripts`. Be terse.
    Brief and press Approve plan there.)
 4. On y: `$F/board plan <slug>` (writes plan.md), `$F/board feature set <slug> state=ready`, then
    `$F/space stop architect-<slug>` (its tab closes). One line: `<slug> ready: starts by itself` when
-   `$F/config get run.auto_start` is true, else `<slug> ready: /fy:run <slug> or Start on the board`.
+   `$F/config get run.auto_start` is true, else `<slug> ready. Start it now? (y/n)` → `run` (`${CLAUDE_PLUGIN_ROOT}/skills/go/lead.md` § Continue).

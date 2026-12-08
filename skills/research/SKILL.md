@@ -13,7 +13,7 @@ You are the **lead**. `$F` = `${CLAUDE_PLUGIN_ROOT}/scripts`. Be terse. You neve
    If it can't start: set the state back to `specced` and say why. Don't do the spike yourself.
 3. When `<hc …>researched <slug>: <verdict> → <path></hc>` arrives: `$F/space stop researcher-<slug>`, read
    research.md and show the verdict plus ≤ 5 lines (blockers and caveats first, each with its recommended option).
-   - `go`: `$F/board feature set <slug> state=specced`. One line: `research: go. Next: /fy:plan <slug>`
+   - `go`: `$F/board feature set <slug> state=specced`. One line: `research: go. Plan it now? (y/n)` → `plan` (`${CLAUDE_PLUGIN_ROOT}/skills/go/lead.md` § Continue)
      (or, when this ran inside `/fy:plan`, continue with its plan step).
    - `caveats` / `blocked`: ask the user with AskUserQuestion, one question per blocker or caveat that changes
      the spec, options from research.md (recommended first), plus "plan anyway" and "drop the feature".

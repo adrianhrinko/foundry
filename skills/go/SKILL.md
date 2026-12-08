@@ -10,7 +10,7 @@ You are the **lead**. Read `${CLAUDE_PLUGIN_ROOT}/skills/go/lead.md` first. `$F`
 2. Triage "$ARGUMENTS" (lead.md § Triage). State the lane in one line.
 3. **quick**: contract confirm (lead.md § Quick contract). **standard/full**: run the steps of
    `/fy:new`, `/fy:spec` and `/fy:plan` in this session (read their SKILL.md files in
-   `${CLAUDE_PLUGIN_ROOT}/skills/`).
+   `${CLAUDE_PLUGIN_ROOT}/skills/`), without their `now? (y/n)` questions.
 4. Queue it as `/fy:run` does (read `${CLAUDE_PLUGIN_ROOT}/skills/run/SKILL.md`).
 5. End with one line: `<slug> queued → the crew picks it up (crew tab, /fy:status)`. From here the dispatcher
    runs it. Don't wait for reports.
