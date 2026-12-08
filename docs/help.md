@@ -42,8 +42,10 @@ The second one can be automated per project or feature with the merge policy (se
 
 ## Commands
 
-You don't have to type them: tell your `lead` session what you want in plain words ("build X", "what needs me?",
-"merge X") and it runs the matching step, carrying on until something needs your answer.
+You don't have to type them: tell your `lead` session what you want in plain words ("build X", "spec it", "what
+needs me?") and it runs the matching step. Each step ends by offering the next (`Plan it now? (y/n)`): `y` runs it
+for the same feature, anything else is a new request. Only `merge`, `undo`, `up`, `down` and `setup` must be typed;
+ask for one in words and the lead gives you the command.
 
 | Command | What it does |
 |---|---|

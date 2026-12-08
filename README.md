@@ -63,10 +63,14 @@ Then, in Claude inside your project's Herdr space:
 /fy:go "<small change>"   …and wait for "ready for your review"
 ```
 
+Or skip the commands: tell the lead *"let's add recipe import from a URL"*, answer its questions, say **y** to each next step.
+
 **Needs:** [Herdr](https://herdr.dev) + `hc` · Claude Code · Node ≥ 22 · git · macOS (Linux should work).
 **Review UI:** [herdr-annotator](https://github.com/jakub-tucek/herdr-annotator) (optional, offered by setup, needs Rust).
 
 ## 🧰 Commands
+
+All optional in your lead session, except `merge`, `undo`, `up`, `down` and `setup`, which you type yourself.
 
 `/fy:new` · `/fy:spec` · `/fy:plan` · `/fy:run` · `/fy:go` · `/fy:review` · `/fy:merge` · `/fy:undo` ·
 `/fy:try` · `/fy:status` · `/fy:decide` · `/fy:config` · `/fy:up` · `/fy:down` · **`/fy:help`** (everything, with the full map)

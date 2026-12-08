@@ -24,7 +24,8 @@ sections below describe the removed GitHub delivery, kept for team mode: see `pl
 6. **Token-lean.** Jobs and reports are file paths and one-liners. Agents clear context when their
    feature ends.
 7. **Standalone and quiet.** No dependency on other skills or plugins. No global hooks, no telemetry.
-   Network only through `git`/`gh`. All skills are manual (`disable-model-invocation`). The only
+   Network only through `git`/`gh`. Skills run only in a foundry lead session (repo with `.foundry.toml`), when you ask in words or type them;
+   `merge`, `undo`, `up`, `down` and `setup` only when typed (`disable-model-invocation`). The only
    long-running process is the dispatcher, in a visible pane.
 
 ## Roles
