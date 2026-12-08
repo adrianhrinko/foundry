@@ -12,7 +12,7 @@
 //   board decision <slug> <text> [--from role]      decisions made by agents; shown in the review summary
 //   board report <line> [--from agent]              crew report → inbox for the dispatcher
 //   board waves <slug>                              parallel waves from depends_on (rejects cycles)
-//   board plan <slug>                               write plan.md from the contracts and print its path
+//   board plan <slug>                               write plan.md (waves, task index) and tasks/<id>.md, print plan.md's path
 //   board show [slug]
 //   board path [slug]
 // Global: --project NAME (default: main repo of cwd). FOUNDRY_HOME overrides ~/.foundry.
@@ -21,7 +21,7 @@ import path from 'node:path';
 import { fail, mainRepo, runMain } from './lib/common.mjs';
 import {
   FEATURE_STATES, TASK_STATES, FEATURE_KEYS, TASK_KEYS, boardFile, projectDir, featureDir, newBoard, newFeature, newTask,
-  readBoard, writeBoard, withBoard, feature, task, assign, waves, renderPlan, appendInbox,
+  readBoard, writeBoard, withBoard, feature, task, assign, waves, writePlan, appendInbox,
 } from './lib/store.mjs';
 
 function parse(argv) {
@@ -111,11 +111,7 @@ runMain(() => {
     }
     case 'waves': return console.log(waves(feature(readBoard(project), sub)).map((w, i) => `wave ${i + 1}: ${w.join(' ')}`).join('\n'));
     case 'plan': {
-      const f = feature(readBoard(project), sub);
-      const file = path.join(featureDir(project, sub), 'plan.md');
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, renderPlan(f));
-      return console.log(file);
+      return console.log(writePlan(project, feature(readBoard(project), sub)));
     }
     case 'show': {
       const b = readBoard(project);

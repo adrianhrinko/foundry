@@ -18,7 +18,7 @@ You are the **lead**. `$F` = `${CLAUDE_PLUGIN_ROOT}/scripts`. Be terse.
 3. Show the plan compactly: `$F/board waves <slug>`, then one line per task:
    `T<n> <title> · files … · needs T<m>`. Ask `Approve plan? (y / edit)`.
    Edits: change contracts with `$F/board task …`, then show again. (The user can also edit them on the board's
-   Brief and press Approve plan there.)
+   Tasks tab and press Approve plan there.)
 4. On y: `$F/board plan <slug>` (writes plan.md), `$F/board feature set <slug> state=ready`, then
    `$F/space stop architect-<slug>` (its tab closes). One line: `<slug> ready: starts by itself` when
    `$F/config get run.auto_start` is true, else `<slug> ready. Start it now? (y/n)` → `run` (`${CLAUDE_PLUGIN_ROOT}/skills/go/lead.md` § Continue).

@@ -160,8 +160,11 @@ test('spec and plan are committed to the branch and ignored by check', () => {
   const fdir = path.join(env.FOUNDRY_HOME, 'app', 'features', 'docs');
   fs.writeFileSync(path.join(fdir, 'spec.md'), '# Spec\nTODO: decide later\n');
   sh(`${S}/board`, ['task', 'add', 'docs', 'T1', '--title', 't', '--contract', JSON.stringify({ files: ['a.js'], acceptance: ['true'] })]);
+  sh(`${S}/board`, ['plan', 'docs']);
   const wt = sh(`${S}/worktree`, ['create', 'docs']).out;
   assert.ok(fs.existsSync(path.join(wt, 'docs', 'foundry', 'docs', 'spec.md')));
+  assert.ok(fs.existsSync(path.join(wt, 'docs', 'foundry', 'docs', 'tasks', 'T1.md')), 'task files travel with the branch');
+  assert.equal(g(['status', '--porcelain'], wt), '', 'and are committed');
   assert.match(g(['log', '-1', '--format=%s'], wt), /foundry docs: spec and plan/);
   fs.writeFileSync(path.join(wt, 'a.js'), 'export const a = 1;\n');
   g(['add', '.'], wt); g(['commit', '-qm', 'a'], wt);

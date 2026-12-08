@@ -72,7 +72,13 @@ test('waves, cycles, plan render, decisions, report inbox', () => {
   assert.equal(read().features.imp.tasks.T5, undefined, 'rejected task not saved');
 
   const plan = run('plan', 'imp').out;
-  assert.match(fs.readFileSync(plan, 'utf8'), /wave 1: T1, T3[\s\S]*## T2 · fn\n- depends on: T1/);
+  assert.match(fs.readFileSync(plan, 'utf8'), /wave 1: T1, T3[\s\S]*- \[T2 · fn\]\(tasks\/T2\.md\) · after T1/);
+  const tdir = path.join(path.dirname(plan), 'tasks');
+  assert.deepEqual(fs.readdirSync(tdir).sort(), ['T1.md', 'T2.md', 'T3.md', 'T4.md']);
+  assert.match(fs.readFileSync(path.join(tdir, 'T1.md'), 'utf8'), /^# T1 · parser\n\nfeature: Import\n\n## Acceptance commands\n\n- `t1`\n\n## Files\n\n- `p.ts`\n$/);
+  fs.writeFileSync(path.join(tdir, 'T9.md'), 'stale');
+  run('plan', 'imp');
+  assert.ok(!fs.existsSync(path.join(tdir, 'T9.md')), 'files of removed tasks are removed');
 
   run('decision', 'imp', 'T2 acceptance corrected', '--from', 'architect');
   assert.equal(read().features.imp.decisions[0].from, 'architect');

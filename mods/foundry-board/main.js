@@ -1,10 +1,14 @@
 // foundry board: kanban of ~/.foundry/<project>/board.json, live; click a ticket for its full page
-// (Brief · Overview · Activity). Review happens in herdr-annotator (Review button → its tab in the feature's space).
+// (Brief · Tasks · Overview · Activity). Review happens in herdr-annotator (Review button → its tab in the feature's space).
 // Opened by /fy:board:
 //   herdr-app do tab.new --name board --mod foundry-board --props '{"project":"<p>","scripts":"<plugin>/scripts","repo":"<repo>"}'
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, TextView, Editor, EditorState, Popover } from "gpui-base";
 import { props, readTextFile, writeTextFile, watchFolder, exec, run, theme, home, settings } from "herdr";
+
+// Task state → [icon in the task menu, words on its page].
+const TASK_STATE = { done: ["✓", "✓ done"], building: ["⟳", "⟳ building"], checking: ["…", "… checking"], fixing: ["↺", "↺ fixing"],
+  queued: ["○", "queued"], escalated: ["⚠", "⚠ with the architect"], disputed: ["⚠", "⚠ disputed"] };
 
 const COLUMNS = [
   ["Ideas", ["idea"]],
@@ -85,7 +89,7 @@ export default class FoundryBoard extends View {
 
   openPage(ecx, f) {
     this.stopEditing();
-    this.page = f.slug; this.tab = ["review", "done"].includes(f.state) ? "overview" : "brief"; this.summary = ""; this.spec = ""; this.msg = null; this.confirmMerge = null; this.confirmStart = null; this.tryPick = null;
+    this.page = f.slug; this.tab = ["review", "done"].includes(f.state) ? "overview" : ["queued", "building", "needs-you"].includes(f.state) ? "tasks" : "brief"; this.summary = ""; this.spec = ""; this.msg = null; this.confirmMerge = null; this.confirmStart = null; this.tryPick = null; this.taskSel = null;
     this.needReload = true; ecx.notify();
   }
 
@@ -111,8 +115,10 @@ export default class FoundryBoard extends View {
   boardView(t) {
     const all = Object.values(this.board.features);
     const columns = COLUMNS.map(([title, states]) => {
-      let list = all.filter((f) => states.includes(f.state));
-      if (title === "Done") list = list.slice(-6);
+      // Newest on top: by when it was added; Done by when it last moved (its merge).
+      const when = (f) => (title === "Done" ? f.notes?.at(-1)?.at : null) || f.created || "";
+      let list = all.filter((f) => states.includes(f.state)).sort((a, b) => when(b).localeCompare(when(a)));
+      if (title === "Done") list = list.slice(0, 6);
       return v_flex().flex_1().min_w(160).h_full().gap(8).p(8).rounded(8).bg(t.chrome).id(`col-${title}`).overflow_y_scroll()
         .child(h_flex().gap(6).pb(2).child(div().text_size(11.5).font_semibold().text_color(t.muted).child(title.toUpperCase()))
           .child(div().text_size(11.5).text_color(t.dim).child(String(list.length))))
@@ -172,6 +178,7 @@ export default class FoundryBoard extends View {
         .when(Boolean(this.msg), (e) => e.child(div().text_color(t.foreground).child(this.msg))))
       .child(h_flex().px(8).pt(6)
         .child(tab("brief", "Brief"))
+        .child(tab("tasks", `Tasks${Object.keys(f.tasks || {}).length ? ` · ${Object.values(f.tasks).filter((x) => x.state === "done").length}/${Object.keys(f.tasks).length}` : ""}`))
         .child(tab("overview", "Overview"))
         .child(tab("activity", "Activity")));
   }
@@ -184,22 +191,25 @@ export default class FoundryBoard extends View {
         : div().text_size(13.5).text_color(t.muted).child("The summary appears here when the feature is ready for review.")));
   }
 
-  // The spec (or the idea) and every task's contract, as one Markdown page. Edit changes both.
+  // The spec (or the idea). Edit changes it and the tasks.
   briefMarkdown(f) {
     const idea = f.notes?.find((n) => n.from === "lead")?.text;
-    const L = [this.spec.trim() || `# ${f.title}\n\n${idea || "_No spec yet: /fy:spec, or Edit to write one._"}`];
-    const list = (label, xs, code) => xs?.length ? [`**${label}**`, ...xs.map((x) => `- ${code ? `\`${x}\`` : x}`), ""] : [];
-    for (const [id, x] of Object.entries(f.tasks || {})) {
-      const c = x.contract || {};
-      L.push("", `## ${id} · ${x.title}${x.state === "done" ? " ✓" : ""}`, "",
-        ...(c.depends_on?.length ? [`after ${c.depends_on.join(", ")}`, ""] : []),
-        ...list("Acceptance criteria", c.criteria), ...list("Acceptance commands", c.acceptance, true),
-        ...list("Files", c.files, true), ...list("Must be wired into", c.wiring, true), ...list("Tests it may not change", c.frozen, true));
-    }
-    return L.join("\n");
+    return this.spec.trim() || `# ${f.title}\n\n${idea || "_No spec yet: /fy:spec, or Edit to write one._"}`;
   }
 
-  // Approves the tasks on the Brief (the architect's, or yours from Edit) as the plan; the planning architect is done.
+  // One task in detail: where it stands, then its contract (the same as its tasks/<id>.md).
+  taskMarkdown(f, id) {
+    const x = f.tasks[id], c = x.contract || {};
+    const list = (label, xs, code) => xs?.length ? [`**${label}**`, ...xs.map((v) => `- ${code ? `\`${v}\`` : v}`), ""] : [];
+    const status = [TASK_STATE[x.state]?.[1] ?? x.state, x.round ? `${x.round} fix round${x.round > 1 ? "s" : ""}` : null,
+      x.escalations ? `${x.escalations} escalation${x.escalations > 1 ? "s" : ""}` : null, x.sha ? `commit \`${x.sha}\`` : null,
+      c.depends_on?.length ? `after ${c.depends_on.join(", ")}` : null].filter(Boolean).join(" · ");
+    return [`## ${id} · ${x.title}`, "", status, "", ...(x.note ? [`> ${x.note}`, ""] : []),
+      ...list("Acceptance criteria", c.criteria), ...list("Acceptance commands", c.acceptance, true),
+      ...list("Files", c.files, true), ...list("Must be wired into", c.wiring, true), ...list("Tests it may not change", c.frozen, true)].join("\n");
+  }
+
+  // Approves the tasks on the Tasks tab (the architect's, or yours from Edit) as the plan; the planning architect is done.
   // With [run] auto_start the dispatcher starts the feature right away.
   async markReady(f) {
     const b = `${this.scripts}/board`;
@@ -281,6 +291,31 @@ export default class FoundryBoard extends View {
       .child(TextView.markdown(`brief-${this.page}`, this.briefMarkdown(f)).w_full().text_size(13.5).text_color(t.foreground)));
   }
 
+  // A menu of the tasks on the left, the chosen one on the right (default: the first that isn't done).
+  tasksTab(f, t) {
+    if (this.editing?.slug === f.slug) return this.editView(t);
+    const ids = Object.keys(f.tasks || {});
+    if (!ids.length) return div().p(18).text_size(13.5).text_color(t.muted)
+      .child("No tasks yet: the architect writes them when the feature is planned (/fy:plan), or Edit to write your own.");
+    const sel = ids.includes(this.taskSel) ? this.taskSel : ids.find((id) => f.tasks[id].state !== "done") ?? ids[0];
+    const item = (id) => {
+      const x = f.tasks[id], on = id === sel;
+      return h_flex().id(`task-${id}`).gap(8).px(10).py(7).rounded(6).items_center().cursor_pointer()
+        .bg(on ? t.selected ?? t.hover : t.chrome).hover((h) => h.bg(t.hover))
+        .on_click((_e, ecx) => { this.taskSel = id; ecx.notify(); })
+        .child(div().w(14).text_size(12.5).text_color(x.state === "done" ? t.idle : ["escalated", "disputed"].includes(x.state) ? t.blocked : t.working)
+          .child(TASK_STATE[x.state]?.[0] ?? "·"))
+        .child(v_flex().flex_1().min_w(0)
+          .child(div().text_size(12.5).font_semibold().text_color(on ? t.foreground : t.muted).child(id))
+          .child(div().text_size(11.5).text_color(t.dim).truncate().child(x.title)));
+    };
+    return h_flex().flex_1().min_h(0).items_start()
+      .child(v_flex().id("task-menu").w(230).flex_none().h_full().gap(2).p(8).border_r(1).border_color(t.border).bg(t.chrome).overflow_y_scroll()
+        .children(ids.map(item)))
+      .child(div().flex_1().min_w(0).h_full().relative().child(v_flex().id("task-detail").absolute().inset_0().overflow_y_scroll().p(18)
+        .child(TextView.markdown(`task-${this.page}-${sel}`, this.taskMarkdown(f, sel)).w_full().text_size(13.5).text_color(t.foreground))));
+  }
+
   activityTab(f, t) {
     const line = (text, color) => div().text_size(13).text_color(color ?? t.muted).child(text);
     const h = (text) => div().pt(8).text_size(14).font_semibold().text_color(t.foreground).child(text);
@@ -294,7 +329,8 @@ export default class FoundryBoard extends View {
   }
 
   pageView(f, t) {
-    const body = this.tab === "activity" ? this.activityTab(f, t) : this.tab === "brief" ? this.briefTab(f, t) : this.overviewTab(f, t);
+    const body = this.tab === "activity" ? this.activityTab(f, t) : this.tab === "brief" ? this.briefTab(f, t)
+      : this.tab === "tasks" ? this.tasksTab(f, t) : this.overviewTab(f, t);
     return v_flex().size_full().child(this.header(f, t)).child(v_flex().flex_1().min_h(0).child(body));
   }
 

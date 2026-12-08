@@ -75,14 +75,14 @@ ask for one in words and the lead gives you the command.
 
 ## Review
 
-- **Board** (`board` tab): click a ticket for its page: **Brief** (the spec or idea, and every task's acceptance criteria,
-  checks and files), **Overview** (summary: changes, checks, agent review, decisions, effort) and **Activity**.
-  Buttons by state: **Spec in lead** (idea) · **Plan in lead** (specced) · **Approve plan** (the tasks on the Brief,
+- **Board** (`board` tab): newest tickets on top. Click one for its page: **Brief** (the spec or idea), **Tasks** (a menu of
+  the tasks on the left; the chosen one in detail: state, fix rounds, commit, acceptance criteria, checks, files), **Overview** (summary: changes, checks, agent review, decisions, effort) and **Activity**.
+  Buttons by state: **Spec in lead** (idea) · **Plan in lead** (specced) · **Approve plan** (the tasks on the Tasks tab,
   the architect's or your own from Edit) · **Start** (only when it doesn't start by itself, or is held: "Start anyway") ·
   **Edit** · **Review** · **Merge** (click twice) · **Try** (asks how, when the app has several targets) · **Editor** · **Builder** · **Auto-merge**.
 - **Spec in lead** / **Plan in lead** type `/fy:spec <slug>` / `/fy:plan <slug>` into your `lead` session (when it's idle)
   and switch to it: interviews and the architect's questions happen in chat, not on the board.
-- **Edit** turns the Brief into two editors, Spec (`spec.md`) and Tasks (`tasks.md`); **Save** applies the tasks to the
+- **Edit** turns the Brief and Tasks into two editors, Spec (`spec.md`) and Tasks (`tasks.md`); **Save** applies the tasks to the
   board (a mistake shows its line and keeps your text). From a terminal: `scripts/edit <slug> --here` uses `$EDITOR`. Before a feature starts you can add and remove tasks; after, only change them,
   and the crew picks the change up with its next job or check.
 - **Review** opens herdr-annotator in the feature's space, on its branch against the base. Comment on lines, ranges or
@@ -133,9 +133,9 @@ Your answers are recorded as decisions and show up in the review summary.
 
 - `.foundry.toml` (in your repo): settings.
 - `~/.foundry/<project>/`: `board.json` (backlog and state), `crew.json`, `dispatch.log`, `learnings.md`,
-  `features/<slug>/` (spec, plan, jobs, runs: check logs, review, evidence, summary, your reviews and the answers).
+  `features/<slug>/` (spec, plan (waves and a task index), tasks/T<n>.md (one contract each), jobs, runs: check logs, review, evidence, summary, your reviews and the answers).
 - `~/.herdr/worktrees/<repo>/foundry-<slug>`: each feature's worktree (removed after merge).
-- `docs/foundry/<slug>/` on the feature branch: its spec and plan, merged with it.
+- `docs/foundry/<slug>/` on the feature branch: its spec, plan and task files, merged with it.
 
 ## Trouble
 

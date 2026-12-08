@@ -42,11 +42,11 @@ runMain(() => {
   }
   // The approved spec and plan travel with the branch, so they are part of the merge.
   const fdir = path.join(foundryHome(), name, 'features', slug);
-  const docs = ['spec.md', 'plan.md', 'adr.md'].filter((d) => fs.existsSync(path.join(fdir, d)));
+  const docs = ['spec.md', 'plan.md', 'adr.md', 'tasks'].filter((d) => fs.existsSync(path.join(fdir, d)));
   if (docs.length && !exists) {
     const dest = path.join(dir, 'docs', 'foundry', slug);
     fs.mkdirSync(dest, { recursive: true });
-    for (const d of docs) fs.copyFileSync(path.join(fdir, d), path.join(dest, d));
+    for (const d of docs) fs.cpSync(path.join(fdir, d), path.join(dest, d), { recursive: true });
     git(['add', path.join('docs', 'foundry', slug)], dir);
     git(['commit', '-q', '-m', `foundry ${slug}: spec and plan`], dir);
   }

@@ -13,7 +13,7 @@ import path from 'node:path';
 import readline from 'node:readline/promises';
 import { spawnSync } from 'node:child_process';
 import { fail, mainRepo, loadConfig, runMain, FoundryError } from './lib/common.mjs';
-import { readBoard, withBoard, feature, featureDir, tasksText, parseTasksText, applyTasks, renderPlan } from './lib/store.mjs';
+import { readBoard, withBoard, feature, featureDir, tasksText, parseTasksText, applyTasks, writePlan } from './lib/store.mjs';
 import { herdr, herdrSpaces, projectSpace } from './lib/agents.mjs';
 
 const has = (cmd) => spawnSync('sh', ['-c', `command -v ${cmd}`], { stdio: 'ignore' }).status === 0;
@@ -52,8 +52,7 @@ function apply(project, slug) {
   const parsed = parseTasksText(fs.readFileSync(file, 'utf8'));
   let res, f;
   withBoard(project, (b) => { f = feature(b, slug); res = applyTasks(f, parsed); });
-  const plan = path.join(featureDir(project, slug), 'plan.md');
-  if (fs.existsSync(plan)) fs.writeFileSync(plan, renderPlan(f));
+  if (fs.existsSync(path.join(featureDir(project, slug), 'plan.md'))) writePlan(project, f);
   return `${slug}: ${Object.keys(f.tasks).length} task(s) saved`
     + (res.added.length ? `, added ${res.added.join(', ')}` : '') + (res.removed.length ? `, removed ${res.removed.join(', ')}` : '');
 }

@@ -119,19 +119,39 @@ export function overlaps(f, a, b) {
   return fa.some((x) => fb.some((y) => x === y || x.startsWith(y.replace(/\/?$/, '/')) || y.startsWith(x.replace(/\/?$/, '/'))));
 }
 
+// plan.md: the waves and an index of the tasks; each task's contract is its own file, tasks/<id>.md.
 export function renderPlan(f) {
   const L = [`# Plan · ${f.title}`, '', `lane: ${f.lane} · tasks: ${Object.keys(f.tasks).length}`, ''];
   waves(f).forEach((w, i) => L.push(`wave ${i + 1}: ${w.join(', ')}`));
+  L.push('');
   for (const [id, t] of Object.entries(f.tasks)) {
-    const c = t.contract;
-    L.push('', `## ${id} · ${t.title}`);
-    if (c.depends_on.length) L.push(`- depends on: ${c.depends_on.join(', ')}`);
-    if (c.criteria?.length) L.push('- criteria:', ...c.criteria.map((x) => `  - ${x}`));
-    L.push(`- files: ${c.files.join(', ') || '-'}`, `- acceptance: ${c.acceptance.map((a) => `\`${a}\``).join(', ') || '-'}`);
-    if (c.wiring.length) L.push(`- wiring: ${c.wiring.join(', ')}`);
-    if (c.frozen.length) L.push(`- frozen: ${c.frozen.join(', ')}`);
+    L.push(`- [${id} · ${t.title}](tasks/${id}.md)${t.contract.depends_on.length ? ` · after ${t.contract.depends_on.join(', ')}` : ''}`);
   }
   return L.join('\n') + '\n';
+}
+
+export function renderTask(f, id) {
+  const t = f.tasks[id], c = t.contract;
+  const L = [`# ${id} · ${t.title}`, '', `feature: ${f.title}${c.depends_on.length ? ` · after ${c.depends_on.join(', ')}` : ''}`];
+  const list = (label, xs, code) => { if (xs?.length) L.push('', `## ${label}`, '', ...xs.map((x) => `- ${code ? `\`${x}\`` : x}`)); };
+  list('Acceptance criteria', c.criteria);
+  list('Acceptance commands', c.acceptance, true);
+  list('Files', c.files, true);
+  list('Must be wired into', c.wiring, true);
+  list('Tests it may not change', c.frozen, true);
+  return L.join('\n') + '\n';
+}
+
+// Writes plan.md and tasks/<id>.md (removing files of tasks that are gone); returns plan.md's path.
+export function writePlan(project, f) {
+  const dir = featureDir(project, f.slug);
+  const tdir = path.join(dir, 'tasks');
+  fs.mkdirSync(tdir, { recursive: true });
+  for (const n of fs.readdirSync(tdir)) if (n.endsWith('.md') && !f.tasks[n.slice(0, -3)]) fs.rmSync(path.join(tdir, n));
+  for (const id of Object.keys(f.tasks)) fs.writeFileSync(path.join(tdir, `${id}.md`), renderTask(f, id));
+  const file = path.join(dir, 'plan.md');
+  fs.writeFileSync(file, renderPlan(f));
+  return file;
 }
 
 export function appendInbox(project, entry) {
