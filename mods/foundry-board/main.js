@@ -3,7 +3,7 @@
 // Opened by /fy:board:
 //   herdr-app do tab.new --name board --mod foundry-board --props '{"project":"<p>","scripts":"<plugin>/scripts","repo":"<repo>"}'
 import { View, div } from "gpui-kit";
-import { v_flex, h_flex, TextView, Editor, EditorState } from "gpui-base";
+import { v_flex, h_flex, TextView, Editor, EditorState, Popover } from "gpui-base";
 import { props, readTextFile, writeTextFile, watchFolder, exec, run, theme, home, settings } from "herdr";
 
 const COLUMNS = [
@@ -62,23 +62,25 @@ export default class FoundryBoard extends View {
     this.needReload = true;
   }
 
-  // Try: with several ways to run the app ([app.targets.*]) it asks which one first, in a row under the buttons.
+  // Try: with several ways to run the app ([app.targets.*]) it asks which one first, in a menu over the page.
   async tryApp(f) {
-    if (this.tryPick === f.slug) { this.tryPick = null; this.dirty = true; return; }
     const r = await exec(`${this.scripts}/try`, ["--targets"], { cwd: this.repo }).catch(() => ({ code: 1 }));
     const targets = r.code === 0 ? parse((r.stdout || "").trim(), []) : [];
     if (targets.length > 1) { this.targets = targets; this.tryPick = f.slug; this.msg = null; this.dirty = true; return; }
     this.act("Try", `${this.scripts}/try`, [f.slug, "--replace"]);
   }
 
-  tryRow(f, t) {
+  tryMenu(f, t) {
     const running = (x) => this.app?.slug === f.slug && this.app?.target === x.name;
-    return h_flex().px(14).pt(6).gap(8).items_center()
-      .child(div().text_size(12.5).text_color(t.muted).child("Try on:"))
-      .children(this.targets.map((x, i) => this.btn(t, `try-${x.name}`, running(x) ? `${x.label} (running)` : x.label, (_e, ecx) => {
-        this.tryPick = null; this.act("Try", `${this.scripts}/try`, [f.slug, x.name, "--replace"]); ecx.notify();
-      }, i === 0)))
-      .child(this.btn(t, "try-cancel", "Cancel", (_e, ecx) => { this.tryPick = null; ecx.notify(); }));
+    const label = this.app?.slug === f.slug ? `App running${this.app.label && this.app.target ? ` · ${this.app.label}` : ""}` : "Try";
+    return Popover.new(`try-${f.slug}`).anchor("top_right").open(this.tryPick === f.slug)
+      .on_open_change((open, cx) => { if (open) this.tryApp(f); else this.tryPick = null; cx.notify(); })
+      .trigger(this.btnLook(t, "try", label))
+      .content(v_flex().mt(4).p(4).gap(1).min_w(200).rounded(8).bg(t.popover ?? t.raised).border_1().border_color(t.border).shadow_lg()
+        .child(div().px(8).pt(4).pb(2).text_size(11.5).text_color(t.muted).child("Try on"))
+        .children(this.targets.map((x) => div().id(`try-${x.name}`).px(8).py(6).rounded(6).text_size(12.5).text_color(t.foreground)
+          .cursor_pointer().hover((h) => h.bg(t.hover)).child(running(x) ? `${x.label} · running` : x.label)
+          .on_click((_e, ecx) => { this.tryPick = null; this.act("Try", `${this.scripts}/try`, [f.slug, x.name, "--replace"]); ecx.notify(); }))));
   }
 
   openPage(ecx, f) {
@@ -120,10 +122,14 @@ export default class FoundryBoard extends View {
   }
 
   // ---------- feature page ----------
-  btn(t, id, label, fn, primary = false) {
+  btnLook(t, id, label, primary = false) {
     return div().id(id).px(12).py(5).rounded(6).bg(primary ? t.solid ?? t.accent : t.raised).border_1().border_color(t.border)
       .text_size(12.5).text_color(primary ? t.solid_foreground ?? t.foreground : t.foreground).cursor_pointer()
-      .hover((x) => x.bg(t.hover)).on_click(fn).child(label);
+      .hover((x) => x.bg(t.hover)).child(label);
+  }
+
+  btn(t, id, label, fn, primary = false) {
+    return this.btnLook(t, id, label, primary).on_click(fn);
   }
 
   header(f, t) {
@@ -156,7 +162,7 @@ export default class FoundryBoard extends View {
           const label = f.auto_merge === "yes" ? "Auto-merge: on" : f.auto_merge === "no" ? "Auto-merge: off" : "Auto-merge: policy";
           return e.child(this.btn(t, "automerge", label, () => this.act("Auto-merge", `${s}/board`, ["feature", "set", f.slug, `auto_merge=${next}`, "--project", this.project])));
         })
-        .when(Boolean(f.worktree), (e) => e.child(this.btn(t, "try", this.app?.slug === f.slug ? `App running${this.app.label && this.app.target ? ` · ${this.app.label}` : ""}` : "Try", () => this.tryApp(f))))
+        .when(Boolean(f.worktree), (e) => e.child(this.tryMenu(f, t)))
         .when(Boolean(f.worktree), (e) => e.child(this.btn(t, "editor", "Editor", () => this.act("Editor", `${s}/review`, [f.slug, "--editor"]))))
         .when(Boolean(agent), (e) => e.child(this.btn(t, "focus", "Builder", () => run("agent.focus", { terminal: agent })))))
       .child(h_flex().px(14).pt(4).gap(8).text_size(12).text_color(t.muted)
@@ -164,7 +170,6 @@ export default class FoundryBoard extends View {
         .when(Boolean(f.attention), (e) => e.child(div().text_color(t.blocked).child(`⚠ ${f.attention}`)))
         .when(f.state === "ready" && Boolean(f.held), (e) => e.child(div().text_color(t.blocked).child(`⏸ ${f.held}`)))
         .when(Boolean(this.msg), (e) => e.child(div().text_color(t.foreground).child(this.msg))))
-      .when(this.tryPick === f.slug, (e) => e.child(this.tryRow(f, t)))
       .child(h_flex().px(8).pt(6)
         .child(tab("brief", "Brief"))
         .child(tab("overview", "Overview"))
