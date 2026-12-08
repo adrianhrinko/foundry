@@ -9,7 +9,8 @@ a crew of Claude agents in Herdr builds, checks and reviews it in between.
  PREPARE (any session, any time; no crew needed)
  ┌──────────────┐    ┌──────────────────┐    ┌──────────────────────┐
  │ /fy:new │ ─▶ │ /fy:spec    │ ─▶ │ /fy:plan        │ ─▶  READY
- │  idea        │    │  interview → you │    │  architect → you     │     (quick: /fy:new --quick
+ │  idea        │    │  interview → you │    │ (researcher spike →) │
+ │              │    │                  │    │  architect → you     │     (quick: /fy:new --quick
  └──────────────┘    │  approve spec    │    │  approve tasks       │      = one contract, one "y")
                      └──────────────────┘    └──────────────────────┘
                                                      │  starts by itself ([run] auto_start; held while it shares
@@ -52,6 +53,7 @@ The second one can be automated per project or feature with the merge policy (se
 | **Prepare** | |
 | `/fy:new [--quick] [--auto-merge] <idea>` | Adds an idea to the backlog. `--quick`: agree a one-task contract now, ready at once. |
 | `/fy:spec <slug>` | Offers to split a big idea into several features, then interviews you (questions with recommended answers, until done or "enough"), writes the spec, asks you to approve. |
+| `/fy:research <slug>` | The researcher runs a tech spike before planning: tries the real external APIs, dependencies and platform limits, and reports go / caveats / blocked. You decide on blockers (spec change, plan anyway, drop). `/fy:plan` runs it by itself when the spec depends on something untried. |
 | `/fy:plan <slug>` | The architect asks about open decisions, splits the spec into vertical slices (each with its spec criteria and checks); you approve or edit; the feature is ready. |
 | **Run** | |
 | `/fy:run <slug>… [--auto-merge \| --review]` | Queues ready features (warns about file overlaps). Needed only with `auto_start = false`, or to start a held feature anyway. |
@@ -93,7 +95,7 @@ The second one can be automated per project or feature with the merge policy (se
 | `max_fix_rounds` | Automatic fix rounds before the architect (then you) is asked. |
 | `worktree_setup` | Commands run in each new worktree (copy env files from `$ROOT`, install deps). |
 | `[checks]` | Commands verify runs, in order, for every feature (build included). |
-| `[app] run`, `ready`, `ports` | Your dev command for `/fy:try`; agents never run the app. `ports`: whatever listens on them is stopped before it starts (leftovers, apps started by hand); the tab warns if one goes down. |
+| `[app] run`, `ready`, `ports`, `prepare` | Your dev command for `/fy:try`; agents never run the app. `prepare`: runs first in the app tab (e.g. a native dev build); the app starts only if it passes. Both get `$ROOT` (main checkout). `ports`: whatever listens on them is stopped before it starts (leftovers, apps started by hand); the tab warns if one goes down. |
 | `[lock] name`, `checks` | Machine-wide lock for fixed ports/emulators, shared by `try` and the listed checks. |
 | `[review] depth`, `editor` | `auto` (by lane) · `basic` · `deep`; editor for "Editor". |
 | `[merge] auto` | `never` (default) · `quick` · `always`: which features may merge without your review. |
@@ -107,16 +109,17 @@ Auto-merge happens only when: the agent review approves, all checks pass, no age
 
 | Who | What | Where |
 |---|---|---|
-| **lead** | your Claude session with these commands | your tab, named `lead` |
+| **lead** | your Claude session with these commands: status, issues, specs, plans; hands all code work to the crew and changes code only when you say so explicitly. `/fy:up` keeps this role in `CLAUDE.local.md` (main checkout, kept out of git) | your tab, named `lead` |
 | **dispatcher** | no-LLM script, always on: routes reports, runs checks/verify, starts agents when there's a job, merges by policy, flags you (shows *blocked*) | `dispatcher` tab |
 | **builder-&lt;slug&gt;** | builds one feature, commits locally, never pushes or merges; from start to merge | the feature's own space |
 | **reviewer-&lt;slug&gt;** | reviews the feature before you see it; from its first review to merge (keeps its findings for re-reviews) | the feature's own space |
+| **researcher-&lt;slug&gt;** | tech spike before planning: tests external APIs, dependencies and platform/account constraints from a scratch folder, writes `research.md` for you and the architect; never touches the repo; stops after it | `researcher · <slug>` tab |
 | **architect-&lt;slug&gt;** | plans the feature (until you approve), unblocks it when stuck, writes its learnings after merge; stops after each | `architect · <slug>` tab while planning or learning, else the feature's space |
 
 The crew is per feature and started on demand, so features plan, build and review in parallel; nothing sits idle.
 
 Agents ask you before anything outside the repo, irreversible, or security-related, and ask you themselves, in their
-own tab, when a decision is yours: the architect about architecture and open trade-offs while planning or unblocking,
+own tab, when a decision is yours: the researcher when a test needs a key, account or paid call, the architect about architecture and open trade-offs while planning or unblocking,
 a builder about product behaviour the spec doesn't settle. Herdr shows them *blocked*; the board says who is asking.
 Your answers are recorded as decisions and show up in the review summary.
 

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fail, foundryHome } from './common.mjs';
 
-export const FEATURE_STATES = ['idea', 'specced', 'planning', 'planned', 'ready', 'queued', 'building', 'review', 'done', 'needs-you', 'dropped'];
+export const FEATURE_STATES = ['idea', 'specced', 'researching', 'planning', 'planned', 'ready', 'queued', 'building', 'review', 'done', 'needs-you', 'dropped'];
 export const TASK_STATES = ['queued', 'building', 'checking', 'done', 'fixing', 'disputed', 'escalated', 'needs-you'];
 export const PHASES = ['build', 'verify', 'fixing', 'shipped', 'sync'];
 export const LANES = ['quick', 'standard', 'full'];
@@ -178,7 +178,7 @@ export function parseTasksText(text) {
   return tasks;
 }
 
-const EARLY = ['idea', 'specced', 'planning', 'planned', 'ready', 'queued'];
+const EARLY = ['idea', 'specced', 'researching', 'planning', 'planned', 'ready', 'queued'];
 // Applies parsed tasks to feature f (in place). Before the feature starts, tasks can be added, removed and
 // reordered; once it is building, only existing tasks can change.
 export function applyTasks(f, parsed) {

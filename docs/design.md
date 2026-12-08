@@ -31,7 +31,8 @@ sections below describe the removed GitHub delivery, kept for team mode: see `pl
 
 | Role | What it is | Does | Model |
 |---|---|---|---|
-| **lead** | Not a standing agent: any Claude session where you use the foundry skills | triage, spec interview, starting work (`/fy:run`), turning your PR comments into jobs, the decisions escalated to you | your session (Opus) |
+| **lead** | Not a standing agent: any Claude session in the main checkout (its role is a block in `CLAUDE.local.md`, written by `/fy:up`, so it survives `/clear`; it never changes code unless you say so explicitly) | triage, spec interview, starting work (`/fy:run`), turning your PR comments into jobs, the decisions escalated to you | your session (Opus) |
+| **researcher-&lt;slug&gt;** | Per feature, in a `researcher · <slug>` tab of the project's space, before planning (standard/full lanes whose spec depends on something untried) | tech spike: tries the real external APIs, dependencies, platform and account constraints from a scratch folder, writes `research.md` (verdict go / caveats / blocked, findings, options, notes for the architect). Never edits the repo. Blockers go back to you as spec decisions before planning | Opus |
 | **architect** | Standing crew agent | spec → task contracts + ADR. First stop for problems: disputes, exhausted fix rounds, merge conflicts it can resolve by re-planning | Opus |
 | **dispatcher** | Node script in a crew pane, no LLM | receives every report, runs `check`, sends the next job, updates the board, watches for blocked/errored agents, notifies you | — |
 | **builder-&lt;slug&gt;** | One per feature in progress, started in that **feature's own Herdr space** (its worktree) with the build job as its first message; ends when the PR is merged | implements tasks (parallel tasks as `isolation: worktree` subagents), commits, PR, fixes | Sonnet |
@@ -55,7 +56,7 @@ sections below describe the removed GitHub delivery, kept for team mode: see `pl
 
 ```
  PREPARE (any session, any time)                    EXECUTE (dispatcher + crew)
- /fy:new ─▶ /fy:spec ─▶ architect plan ─▶ [you approve] ─▶ Ready
+ /fy:new ─▶ /fy:spec ─▶ (research) ─▶ architect plan ─▶ [you approve] ─▶ Ready
                  (interview you)  (contracts+deps)                     │ /fy:run <slug>  or  Start on the board
                                                                        ▼
                      queued ─▶ builder-N builds ─▶ check (script) ─▶ reviewer ∥ qa ─▶ ship: PR ready ─▶ YOU review ─▶ you merge
@@ -220,6 +221,7 @@ Verified in v0: explicit **ask** rules override auto mode and show the agent as 
 |---|---|
 | `/fy:new [--quick] <idea>` | add to the backlog (quick items are Ready at once after a contract confirm) |
 | `/fy:spec <slug>` | interview → `spec.md` → you approve |
+| `/fy:research <slug>` | researcher spike → `research.md` → you decide on blockers (also run by `/fy:plan` when needed) |
 | `/fy:plan <slug>` | architect writes contracts → you approve → Ready |
 | `/fy:run <slug>` | queue a Ready feature (overlap check) |
 | `/fy:go <change>` | shortcut: new + spec/plan as the lane needs + run |

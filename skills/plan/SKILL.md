@@ -7,6 +7,11 @@ disable-model-invocation: true
 You are the **lead**. `$F` = `${CLAUDE_PLUGIN_ROOT}/scripts`. Be terse.
 
 1. The feature must be `specced` (`$F/board feature get <slug>`), else point to `/fy:spec`.
+   **Research first** when `research.md` doesn't exist in `$F/board path <slug>` and the spec depends on an
+   external API or service, a new dependency, or a platform or account capability (OS permissions, signing,
+   share sheet, push, background work, store rules), or the user asked for it. Say `research first: <why>` and run
+   `/fy:research` (read `${CLAUDE_PLUGIN_ROOT}/skills/research/SKILL.md`); after its step 3, continue here.
+   The user can say "skip".
 2. `$F/board feature set <slug> state=planning`, then `$F/job architect plan <slug>`: it starts `architect-<slug>` in a
    `architect · <slug>` tab, which reports back to this session. End your turn with
    `architect planning <slug>… (it asks you in its tab if it needs a decision)`. When `<hc …>planned <slug>…</hc>` arrives, continue with step 3.

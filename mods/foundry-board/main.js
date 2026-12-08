@@ -8,7 +8,7 @@ import { props, readTextFile, writeTextFile, watchFolder, exec, run, theme, home
 
 const COLUMNS = [
   ["Ideas", ["idea"]],
-  ["Specced", ["specced", "planning", "planned"]],
+  ["Specced", ["specced", "researching", "planning", "planned"]],
   ["Ready", ["ready"]],
   ["Queued", ["queued"]],
   ["Building", ["building", "needs-you"]],

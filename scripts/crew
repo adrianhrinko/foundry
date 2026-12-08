@@ -3,7 +3,7 @@
 // feature and started on demand (scripts/space): builder-, reviewer- and architect-<slug>. Checks are scripts; the
 // app is yours (try).
 //   crew up [--only a,b]     start the dispatcher if it's down, reopen what features in progress need, name your tab
-//                            "lead", open the board. Idempotent: when everything runs, it changes nothing.
+//                            "lead", keep the lead's role in CLAUDE.local.md, open the board. Idempotent.
 //   crew down [--only a,b]   stop (default: everything, builders included; worktrees and the board stay)
 //   crew ls                  agent → terminal, status
 //   crew job <agent> <file>  send "job <file>"; the file says how to report
@@ -17,9 +17,10 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fail, mainRepo, loadConfig, runMain } from './lib/common.mjs';
 import { readBoard } from './lib/store.mjs';
-import { ROOT, hc, hcJson, alive, herdr, projectSpace, crewState, agentArgv, crewEnv, label, termName } from './lib/agents.mjs';
+import { ROOT, hc, hcJson, alive, herdr, projectSpace, crewState, agentArgv, crewEnv, label, termName, leadRole } from './lib/agents.mjs';
 
 const SHARED = ['dispatcher'];
+
 
 runMain(() => {
   const args = process.argv.slice(2);
@@ -60,6 +61,7 @@ runMain(() => {
       if (todo.includes('dispatcher')) console.log(`dispatcher ${crew.dispatcher.terminal} running`);
       if (!todo.length) console.log('crew already up');
       if (!only) {
+        leadRole(repo);
         execFileSync(path.join(ROOT, 'scripts', 'space'), ['ensure'], { stdio: 'inherit' });
         // Your session's tab becomes "lead" (once), and the board opens if it isn't (ui open is idempotent).
         const me = process.env.HC_TERMINAL_ID;

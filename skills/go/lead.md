@@ -7,6 +7,8 @@ plus a code block where these rules show one.
 - **quick**: ≤ ~100 changed lines, one area, no new data model, API, auth or dependency.
 - **standard**: one feature, a few tasks, inside existing architecture.
 - **full**: cross-cutting, new data model or API, security-sensitive, or a new dependency.
+An external API, service or platform capability not yet used in this codebase is never quick: /fy:plan runs a
+research spike on it first.
 Locate code with an Explore subagent that returns paths and symbols only. Say the lane in one line; the user may override.
 
 ## Slug and title

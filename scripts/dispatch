@@ -27,7 +27,7 @@ const C = { dim: '\x1b[2m', reset: '\x1b[0m', bold: '\x1b[1m', red: '\x1b[31m', 
 const MARK = { '←': C.cyan, '→': C.blue, '✓': C.green, '✗': C.red, '⚠': C.yellow + C.bold, '?': C.magenta, '·': C.dim };
 const paint = (text) => text
   .replace(/https?:\/\/\S+/g, (u) => `${C.blue}\x1b[4m${u}\x1b[24m${C.reset}`)
-  .replace(/\b((?:(?:builder|reviewer|architect)-[\w-]+)|verify|check|merge)\b/g, `${C.magenta}$1${C.reset}`)
+  .replace(/\b((?:(?:builder|reviewer|architect|researcher)-[\w-]+)|verify|check|merge)\b/g, `${C.magenta}$1${C.reset}`)
   .replace(/(#\d+)/g, `${C.bold}$1${C.reset}`)
   .replace(/\b(pass|PASS)\b/g, `${C.green}$1${C.reset}`).replace(/\b(fail|FAIL|blockers?)\b/g, `${C.red}$1${C.reset}`);
 function log(text, mark = '·') {

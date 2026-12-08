@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // Write a job file for a crew agent and send it: to the agent if it runs (`crew job`), else start it with the job
 // as its first message (`space open`; plan and learn in a tab of the project's space). Deterministic: no LLM tokens.
-// Agents: builder-<slug>, reviewer-<slug>, architect-<slug> (--agent overrides).
+// Agents: builder-<slug>, reviewer-<slug>, architect-<slug>, researcher-<slug> (--agent overrides).
 //   job builder   build|fix|sync <slug> [--agent builder-N] [--tasks T1,T2] [--inputs a,b] [--note ..] [--report line]
 //   job reviewer  review <slug> [--since sha]
 //   job architect plan    <slug>                 (prep: reports to the lead via --reply-to, default $HC_TERMINAL_ID)
 //   job architect resolve <slug> --target T|verify [--note why]
 //   job architect learn   <slug>                 (after a merge: distil lessons into learnings.md)
+//   job researcher research <slug>               (prep, before plan: a tech spike; reports to the lead like plan)
 //   --dry prints the file instead of sending it; --write-only writes it and prints its path (no send).
 // Reports go to the dispatcher's inbox (`board report`) unless --reply-to <terminal> is given.
 import fs from 'node:fs';
@@ -18,7 +19,7 @@ import { crewState, alive } from './lib/agents.mjs';
 
 const S = import.meta.dirname;
 const BOARD = path.join(S, 'board');
-const KINDS = { builder: ['build', 'fix', 'sync'], reviewer: ['review'], architect: ['plan', 'resolve', 'learn'] };
+const KINDS = { builder: ['build', 'fix', 'sync'], reviewer: ['review'], architect: ['plan', 'resolve', 'learn'], researcher: ['research'] };
 
 runMain(() => {
   const argv = process.argv.slice(2);
@@ -30,7 +31,7 @@ runMain(() => {
     else pos.push(argv[i]);
   }
   const [role, kind, slug] = pos;
-  if (!KINDS[role]?.includes(kind) || !slug) fail('usage: job <builder build|fix|sync · reviewer review · architect plan|resolve|learn> <slug> [opts]');
+  if (!KINDS[role]?.includes(kind) || !slug) fail('usage: job <builder build|fix|sync · reviewer review · architect plan|resolve|learn · researcher research> <slug> [opts]');
 
   const repo = mainRepo();
   const project = path.basename(repo);
@@ -42,17 +43,19 @@ runMain(() => {
   const abs = (p) => (path.isAbsolute(p) ? p : path.join(fdir, p));
   const tasks = opt.tasks ? opt.tasks.split(',') : Object.keys(f.tasks);
   const spec = path.join(fdir, 'spec.md');
-  if (role !== 'architect' && !f.worktree) fail(`feature ${slug} has no worktree`);
+  if (!['architect', 'researcher'].includes(role) && !f.worktree) fail(`feature ${slug} has no worktree`);
 
-  const replyTo = opt['reply-to'] || (kind === 'plan' ? process.env.HC_TERMINAL_ID : null);
+  const replyTo = opt['reply-to'] || (['plan', 'research'].includes(kind) ? process.env.HC_TERMINAL_ID : null);
   const report = (line) => (replyTo ? `hc send ${replyTo} "${line}"` : `${BOARD} report --from ${agent} "${line}"`);
 
   const L = [`# job · ${agent} · ${kind} · ${slug}`, `feature: ${f.title} (${f.lane} lane)`];
   if (f.worktree) L.push(`worktree: ${f.worktree}`, `branch: ${f.branch} · base: ${cfg.base_branch} · local only: commit, never push`);
   L.push(`board: ${BOARD} (contracts: board task get ${slug} <task>)`, `feature dir: ${fdir}`);
   if (fs.existsSync(spec)) L.push(`spec: ${spec}`);
+  const research = path.join(fdir, 'research.md');
+  if (kind === 'plan' && fs.existsSync(research)) L.push(`research: ${research} (the researcher's spike: build the plan on its findings)`);
   const learnings = path.join(path.dirname(path.dirname(fdir)), 'learnings.md');
-  if (fs.existsSync(learnings) && ['plan', 'review', 'build'].includes(kind)) L.push(`learnings: ${learnings} (past mistakes in this project: read before you start)`);
+  if (fs.existsSync(learnings) && ['plan', 'review', 'build', 'research'].includes(kind)) L.push(`learnings: ${learnings} (past mistakes in this project: read before you start)`);
   const R = [];
 
   if (role === 'builder') {
@@ -94,6 +97,13 @@ runMain(() => {
       'Ask the human yourself (AskUserQuestion) about decisions the spec leaves open; record each with board decision.');
     if (f.lane === 'full') L.push(`Also write an ADR to ${path.join(fdir, 'adr.md')}.`);
     R.push(`when done: ${report(`planned ${slug}: <n> tasks, <w> waves`)}`);
+  } else if (kind === 'research') {
+    const scratch = path.join(fdir, 'research');
+    if (!opt.dry) fs.mkdirSync(scratch, { recursive: true });
+    L.push(`scratch: ${scratch} (your probes and their output; nothing in the repo)`, `output: ${research}`, '',
+      'Do: research. Find what could block or reshape this feature (external APIs and services, new dependencies,',
+      'platform and account constraints, the code it touches), test each for real, and write research.md with a verdict.');
+    R.push(`when done: ${report(`researched ${slug}: <go|caveats|blocked> → ${research}`)}`);
   } else if (kind === 'learn') {
     L.push('', `Do: learn from ${slug} (merged). Evidence: ${runs} (check logs, review*.md, evidence.md, feedback*.md,`,
       `resolution.md files), the board's decisions and notes (${BOARD} feature get ${slug}), and the merged diff if useful`,
@@ -123,5 +133,5 @@ runMain(() => {
   if (opt.writeOnly) return console.log(file);
   const { crew } = crewState(project);
   if (crew[agent]?.terminal && alive(crew[agent].terminal)) execFileSync(path.join(S, 'crew'), ['job', agent, file], { stdio: 'inherit' });
-  else execFileSync(path.join(S, 'space'), ['open', slug, '--agent', agent, '--job', file, ...(['plan', 'learn'].includes(kind) ? ['--project'] : [])], { stdio: 'inherit' });
+  else execFileSync(path.join(S, 'space'), ['open', slug, '--agent', agent, '--job', file, ...(['plan', 'learn', 'research'].includes(kind) ? ['--project'] : [])], { stdio: 'inherit' });
 });

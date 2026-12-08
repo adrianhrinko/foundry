@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { foundryHome, worktreesHome, FoundryError } from './common.mjs';
+import { foundryHome, worktreesHome, FoundryError, git } from './common.mjs';
 
 export const ROOT = path.resolve(import.meta.dirname, '..', '..');
 const installed = ROOT.startsWith(path.join(os.homedir(), '.claude', 'plugins'));
@@ -75,7 +75,7 @@ export function renderSettings(project) {
   return file;
 }
 
-export const roleOf = (agent) => agent.match(/^(builder|reviewer|architect)-/)?.[1] ?? agent;
+export const roleOf = (agent) => agent.match(/^(builder|reviewer|architect|researcher)-/)?.[1] ?? agent;
 
 // Environment for everything the crew runs (agents and the dispatcher). hc starts programs with the core's
 // environment, not ours, so foundry's settings are passed explicitly. Crew commits are authored by Claude.
@@ -99,4 +99,21 @@ export function agentArgv({ agent, project, repo, cfg, first }) {
 
 export function label(t, project, agent) {
   hc(['label', t, `foundry.project=${project}`, `foundry.role=${roleOf(agent)}`, `foundry.agent=${agent}`]);
+}
+
+// The lead's role, always loaded in the main checkout (survives /clear and compaction, unlike skill text): a
+// marked block in CLAUDE.local.md, refreshed from references/lead-role.md. Kept out of git via .git/info/exclude.
+export function leadRole(repo) {
+  const file = path.join(repo, 'CLAUDE.local.md');
+  const start = '<!-- foundry:lead (managed by /fy:up; edit references/lead-role.md in the plugin) -->', end = '<!-- /foundry:lead -->';
+  const block = `${start}\n${fs.readFileSync(path.join(ROOT, 'references', 'lead-role.md'), 'utf8').replaceAll('<plugin>', ROOT).trim()}\n${end}`;
+  const cur = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  const re = /<!-- foundry:lead[^\n]*-->[\s\S]*?<!-- \/foundry:lead -->/;
+  const next = re.test(cur) ? cur.replace(re, () => block) : `${cur}${cur && !cur.endsWith('\n') ? '\n' : ''}${cur ? '\n' : ''}${block}\n`;
+  if (next !== cur) { fs.writeFileSync(file, next); console.log(`lead role ${cur.includes(start) ? 'updated' : 'written'} in CLAUDE.local.md`); }
+  try { git(['check-ignore', '-q', 'CLAUDE.local.md'], repo); } catch {
+    const exclude = path.join(git(['rev-parse', '--path-format=absolute', '--git-common-dir'], repo), 'info', 'exclude');
+    fs.mkdirSync(path.dirname(exclude), { recursive: true });
+    fs.appendFileSync(exclude, `${fs.existsSync(exclude) && !fs.readFileSync(exclude, 'utf8').endsWith('\n') ? '\n' : ''}CLAUDE.local.md\n`);
+  }
 }
