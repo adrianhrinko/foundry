@@ -66,12 +66,13 @@ export function crewState(project) {
 // A terminal name hc accepts and that can't collide with a leftover: <project>-<agent>-<random>.
 export const termName = (project, agent) => `${project}-${agent}`.toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 26) + '-' + Math.random().toString(36).slice(2, 7);
 
-export function renderSettings(project) {
+// repo: the main checkout, readable (not writable) by the crew, e.g. to compare with or copy from the base branch.
+export function renderSettings(project, repo) {
   const file = path.join(foundryHome(), project, 'crew-settings.json');
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, fs.readFileSync(path.join(ROOT, 'settings', 'crew.json'), 'utf8')
     .replaceAll('{{PLUGIN_ROOT}}', ROOT).replaceAll('{{FOUNDRY_HOME}}', foundryHome())
-    .replaceAll('{{WORKTREES}}', path.join(worktreesHome(), project)));
+    .replaceAll('{{WORKTREES}}', path.join(worktreesHome(), project)).replaceAll('{{REPO}}', repo));
   return file;
 }
 
@@ -90,7 +91,7 @@ export function agentArgv({ agent, project, repo, cfg, first }) {
   const env = ['env', `FOUNDRY_AGENT=${agent}`, ...crewEnv()];
   if (process.env.FOUNDRY_CREW_CMD) return [...env, ...JSON.parse(process.env.FOUNDRY_CREW_CMD), ...(first ? [first] : [])];
   const a = [...env, 'claude', '--agent', `fy:${role}`, '--permission-mode', 'auto',
-    '--settings', renderSettings(project)]; // no --add-dir: it asks for folder trust every session; allow rules cover the worktrees
+    '--settings', renderSettings(project, repo)]; // no --add-dir: it asks for folder trust every session; allow rules cover the worktrees
   if (!installed) a.push('--plugin-dir', ROOT);
   if (cfg.models?.[role]) a.push('--model', cfg.models[role]);
   a.push(first || `foundry boot: agent=${agent} project=${project} repo=${repo} board=${path.join(ROOT, 'scripts', 'board')}. Reply "ready" and wait for jobs.`);

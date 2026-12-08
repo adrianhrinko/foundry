@@ -13,6 +13,7 @@
       "Read(/{{FOUNDRY_HOME}}/**)",
       "Edit(/{{FOUNDRY_HOME}}/**)",
       "Write(/{{FOUNDRY_HOME}}/**)",
+      "Read(/{{REPO}}/**)",
       "Read(/{{WORKTREES}}/**)",
       "Edit(/{{WORKTREES}}/**)",
       "Write(/{{WORKTREES}}/**)"
