@@ -64,6 +64,7 @@ export function loadConfig(repo) {
 //   [checks]  name = "command"   run in file order by verify; all must pass
 //   [app]     run = "…"  ready = "text printed when up"     (only ever started by you, via /fy:try)
 //             ports = [8080, …]   freed before it starts (whatever listens there is stopped), watched while it runs
+//             prepare = "…"       runs first, in the app tab (e.g. a native build); the app starts only if it passes. Both get env ROOT = main checkout
 //   [lock]    name = "…"  checks = ["test"]   machine-wide lock shared by the app and these checks
 export function normalizeConfig(raw) {
   const cfg = { base_branch: 'main', worktree_setup: [], max_fix_rounds: 2, builders: 2, ...raw };

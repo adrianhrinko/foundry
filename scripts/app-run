@@ -3,6 +3,7 @@
 // lock while the app runs, so verify's locked checks and other projects' apps wait instead of colliding.
 // With [app] ports: frees those ports first (stops whatever listens there: leftovers of an earlier run or an app
 // started by hand) and warns in the tab when one of them never comes up or goes down while the app runs.
+// [app] prepare runs before run, in view (e.g. a native build); the app starts only when it passes.
 // On exit it stops every process the app started, including ones that outlived their parent (e.g. emulators).
 //   app-run <slug|main> <cwd>
 import fs from 'node:fs';
@@ -41,17 +42,48 @@ runMain(async () => {
     const still = listening(ports);
     if (still.length) { done(); fail(`ports still taken: ${still.map((x) => `${x.port} (pid ${x.pid} ${x.cmd})`).join(', ')}`); }
   }
-  console.log(dim(`$ ${cfg.app.run}\n`));
-
   // Everything the app starts, remembered so that processes which outlive their parent are still stopped.
   const tracked = new Map(); // pid → command (guards against pid reuse)
   const track = () => { const t = procTable(); for (const p of descendants(process.pid, t)) tracked.set(p, t.get(p).cmd); };
   const leftovers = () => { const t = procTable(); return [...tracked].filter(([p, c]) => t.get(p)?.cmd === c).map(([p]) => p); };
   const tracker = setInterval(track, 2000);
+  let watcher = null;
+  const finish = async (why) => {
+    clearInterval(tracker); if (watcher) clearInterval(watcher);
+    const left = leftovers().filter(alive);
+    if (left.length) {
+      console.log(dim(`\nstopping ${left.length} process(es) the app left running…`));
+      await stopAll(left);
+    }
+    done();
+    console.log(dim(`\n${why}. Lock released.`));
+    process.exit(0);
+  };
 
+  let child = null, stopping = false;
+  const stop = (sig) => {
+    if (stopping) return; stopping = true;
+    track();
+    try { child?.kill(sig); } catch {}
+  };
+  process.on('SIGINT', () => {}); // Ctrl+C is for the app; we stay to clean up
+  process.on('SIGTERM', () => stop('SIGTERM'));
+  process.on('SIGHUP', () => stop('SIGHUP'));
+  const env = { ...process.env, ROOT: repo }; // main checkout, as for worktree_setup
+  const exited = (c) => new Promise((res) => c.on('exit', (code, signal) => res(signal || `exit ${code}`)));
+
+  // [app] prepare: runs first, in view (e.g. a native build when it's missing or stale); the app starts only if it passes.
+  if (cfg.app.prepare) {
+    console.log(dim(`$ ${cfg.app.prepare}   (prepare)\n`));
+    child = spawn(cfg.app.prepare, { cwd, shell: true, stdio: 'inherit', env });
+    const r = await exited(child);
+    if (r !== 'exit 0' || stopping) return finish(`\x1b[0m\x1b[1;31mprepare failed (${r}): the app was not started\x1b[0m\x1b[2m`);
+  }
+
+  console.log(dim(`$ ${cfg.app.run}\n`));
   // Ports: warn when one never comes up, or goes down while the app runs (part of the app died).
   const up = new Set(); const warned = new Set(); const started = Date.now();
-  const watcher = ports?.length && setInterval(() => {
+  if (ports?.length) watcher = setInterval(() => {
     const now = new Set(listening(ports).map((x) => x.port));
     for (const p of ports) {
       if (now.has(p)) { up.add(p); warned.delete(p); continue; }
@@ -61,25 +93,6 @@ runMain(async () => {
     }
   }, 5000);
 
-  let stopping = false;
-  const stop = async (sig) => {
-    if (stopping) return; stopping = true;
-    track();
-    try { child.kill(sig); } catch {}
-  };
-  process.on('SIGINT', () => {}); // Ctrl+C is for the app; we stay to clean up
-  process.on('SIGTERM', () => stop('SIGTERM'));
-  process.on('SIGHUP', () => stop('SIGHUP'));
-  const child = spawn(cfg.app.run, { cwd, shell: true, stdio: 'inherit' });
-  child.on('exit', async (code, signal) => {
-    clearInterval(tracker); if (watcher) clearInterval(watcher);
-    const left = leftovers().filter(alive);
-    if (left.length) {
-      console.log(dim(`\nstopping ${left.length} process(es) the app left running…`));
-      await stopAll(left);
-    }
-    done();
-    console.log(dim(`\napp stopped (${signal || `exit ${code}`}). Lock released.`));
-    process.exit(0);
-  });
+  child = spawn(cfg.app.run, { cwd, shell: true, stdio: 'inherit', env });
+  finish(`app stopped (${await exited(child)})`);
 });

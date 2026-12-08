@@ -26,6 +26,7 @@ build = "<cmd>"                    # always include the build when the project h
 run = "<dev command>"
 ready = "<text it prints when up>" # optional
 ports = [<port>, …]                # optional: the ports it listens on; freed before it starts, watched while it runs
+prepare = "<cmd>"                  # optional: runs first, in view (e.g. build/install a native dev build when missing)
 
 [review]                           # optional: "Open in editor" on the board uses this (else cursor/code/zed)
 editor = "<cursor|code|zed|…>"
