@@ -171,6 +171,30 @@ test('agent blocked → attention; crashed agent with a job is restarted once, t
   assert.deepEqual(ev(r, 'agent reviewer-r exited')[0], { do: 'restart', agent: 'reviewer-r', slug: 'r' }, 'a reviewer mid-review is restarted');
 });
 
+test('builder stopped with tasks left (a fix job cut its build short) → those tasks again once, then you', () => {
+  const b = board(['a', ['T1', 'T2', 'T3']]);
+  reconcile(b, ctx());
+  const at = (s) => ctx({ now: Date.parse('2026-12-08T16:00:00Z') + s * 1000 });
+  ev(b, 'agent builder-a working', at(0));
+  ev(b, 'done a T1 x', at(1));
+  ev(b, 'checked a T1 fail /l', at(2)); // fix job for T1 while T2 is in progress
+  ev(b, 'done a T1 y', at(3)); ev(b, 'checked a T1 pass /l', at(4));
+  ev(b, 'done a T2 z', at(5)); ev(b, 'checked a T2 pass /l', at(6));
+  ev(b, 'agent builder-a idle', at(7));
+  assert.deepEqual(kinds(reconcile(b, at(10))), [], 'waits 10 s: a report may still be on its way');
+  const r = reconcile(b, at(20));
+  assert.deepEqual(kinds(r), ['builder-a:build:a']);
+  assert.deepEqual(r.find((x) => x.do === 'job').args.slice(0, 2), ['--tasks', 'T3']);
+  assert.deepEqual(kinds(reconcile(b, at(40))), [], 'not again while it is idle');
+  ev(b, 'agent builder-a working', at(41)); ev(b, 'agent builder-a idle', at(50));
+  reconcile(b, at(70));
+  assert.equal(b.features.a.state, 'needs-you', 'stopped twice with the same task left');
+  const fresh = board(['n', ['T1']]);
+  reconcile(fresh, ctx());
+  ev(fresh, 'agent builder-n idle', at(0));
+  assert.deepEqual(kinds(reconcile(fresh, at(60))), [], 'idle before ever working (just started) is not a stop');
+});
+
 test('merged feature that needed fixes → architect learn job, one at a time; clean feature → none', () => {
   const b = board(['a', ['T1']], ['b', ['T1']]);
   reconcile(b, ctx());

@@ -13,6 +13,8 @@ for one feature, in its own worktree. Everything stays local: the human reviews 
   Details go in files, never in the report line.
 - Work only inside the job's `worktree`. Never edit the main checkout.
 - The dispatcher owns task states. Don't set them yourself.
+- A job that arrives while you're on another doesn't replace it: do the new one, report it, then go back to the
+  earlier job's tasks you haven't reported `done` yet. Stop only when every job you got is done or reported stuck.
 
 ## build
 For each wave in order, for each task:

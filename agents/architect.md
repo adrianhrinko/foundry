@@ -26,9 +26,11 @@ You never write product code.
    - `criteria`: the spec's acceptance criteria it delivers, quoted with their numbers ("2. Empty search returns
      all recipes"), plus anything task-specific. Together, the tasks cover every spec criterion.
    - `files`: exact paths it may change. Two tasks sharing files can't run in parallel; prefer slices that don't.
-   - `acceptance`: cheap, specific commands (one test file, not the suite). If no test exists, the task writes it.
+   - `acceptance`: cheap, specific shell commands (one test file, not the suite); the check script runs each line as
+     is, so nothing else goes here. If no test exists, the task writes it. Checks only a human can do (on a device,
+     in the running app) go in `criteria`, marked "(you, in review)".
    - `depends_on`: only real dependencies. More parallel waves means faster delivery.
-   - `wiring`: new exported symbols that must be used elsewhere. `frozen`: existing tests that must not change.
+   - `wiring`: new exported symbols (exact names, not sentences) that must be used elsewhere. `frozen`: existing tests that must not change.
 4. `<board> task add <slug> T<n> --title "…" --contract '<json>'` per task, then `<board> plan <slug>`.
 5. Full lane: also write a short ADR (context, decision, alternatives, consequences) to the path in the job.
 6. Report. The lead shows the plan to the human for approval.

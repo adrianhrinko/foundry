@@ -1,7 +1,7 @@
 // Dispatcher rules. Pure: they mutate the board passed in and return actions; the dispatcher executes them.
 //   applyEvent(b, ev, ctx) → actions     one report or internal event
 //   reconcile(b, ctx)      → actions     level-triggered: start whatever the board says is due
-// ctx: { maxRounds, maxParallel, autoStart, head(slug) → sha, mergePolicy (cfg.merge), diffStat(slug) → {lines, files} | null }
+// ctx: { maxRounds, maxParallel, autoStart, now (ms, default Date.now()), head(slug) → sha, mergePolicy (cfg.merge), diffStat(slug) → {lines, files} | null }
 // The crew is per feature and started on demand: builder-<slug>, reviewer-<slug>, architect-<slug> (a job sent to an
 // agent that isn't running starts it, with the job as its first message).
 // Actions: {do:'start', slug, agent} (worktree + own Herdr space + builder with its build job) · {do:'job', agent, role, kind, slug, args}
@@ -70,6 +70,13 @@ export function applyEvent(b, ev, ctx) {
   const actions = [];
   if (ev.kind === 'agent') {
     b.attention ||= {};
+    // When an agent stopped after working (its turn ended): reconcile resumes a builder that left tasks unfinished.
+    b.idle ||= {}; b.worked ||= {};
+    if (ev.status === 'working') { b.worked[ev.agent] = true; delete b.idle[ev.agent]; }
+    else if (['idle', 'done'].includes(ev.status)) {
+      if (b.worked[ev.agent]) b.idle[ev.agent] = new Date(ctx.now ?? Date.now()).toISOString();
+      delete b.worked[ev.agent];
+    } else { delete b.idle[ev.agent]; delete b.worked[ev.agent]; }
     if (ev.status === 'exited') {
       // Crash recovery: an agent that dies with a job in flight is restarted and gets its last job again, once.
       const work = inFlight(b, ev.agent);
@@ -294,6 +301,26 @@ export function reconcile(b, ctx) {
     f.needs_sync = false; fl.builder = 'sync'; f.phase = 'sync';
     if (f.state === 'review') f.state = 'building';
     actions.push({ do: 'job', agent: f.builder, role: 'builder', kind: 'sync', slug: f.slug, args: ['--report', `done ${f.slug} sync <sha>`] });
+  }
+
+  // A builder that stopped (idle ≥ 10 s after working) with tasks it never finished, while nothing is being checked,
+  // fixed or resolved: e.g. a fix job arrived mid-build and it took that as the whole job. It gets those tasks again,
+  // once; if it stops again with the same tasks left, you're asked.
+  const now = ctx.now ?? Date.now();
+  for (const f of live.filter((x) => x.state === 'building' && x.phase === 'build' && x.builder)) {
+    const since = b.idle?.[f.builder];
+    if (!since || now - Date.parse(since) < 10_000) continue;
+    const fl = inflight(f);
+    const tasks = Object.entries(f.tasks);
+    const left = tasks.filter(([, t]) => t.state === 'building').map(([id]) => id);
+    if (!left.length || fl.architect || (f.escalate || []).length
+      || tasks.some(([, t]) => ['checking', 'fixing', 'escalated', 'disputed'].includes(t.state))) continue;
+    delete b.idle[f.builder];
+    const key = left.join(',');
+    if (f.resumed === key) { needsYou(f, `${f.builder} stopped twice with ${key} unfinished`, actions); continue; }
+    f.resumed = key; fl.builder = 'build';
+    actions.push({ do: 'log', text: `${f.slug}: ${f.builder} stopped with ${key} unfinished; sending them again` });
+    actions.push({ do: 'job', agent: f.builder, role: 'builder', kind: 'build', slug: f.slug, args: ['--tasks', key, '--note', `Continue the build: ${key} are not done yet.`] });
   }
   return actions;
 }
