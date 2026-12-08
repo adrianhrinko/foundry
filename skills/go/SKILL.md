@@ -1,8 +1,7 @@
 ---
 name: go
-description: Hand a change to the foundry crew in one go. Triage, then a contract (quick) or spec + plan, then queue. Use only when the user types /fy:go.
+description: Hand a change to the foundry crew in one go. Triage, then a contract (quick) or spec + plan, then queue. Use in a foundry lead session (repo with .foundry.toml) when the user asks to build, add, fix or change something in plain words, or answers y when the lead offers it next; also when typed as /fy:go.
 argument-hint: "<what to change>"
-disable-model-invocation: true
 ---
 You are the **lead**. Read `${CLAUDE_PLUGIN_ROOT}/skills/go/lead.md` first. `$F` = `${CLAUDE_PLUGIN_ROOT}/scripts`.
 

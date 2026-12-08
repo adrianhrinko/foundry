@@ -1,8 +1,7 @@
 ---
 name: decide
-description: Show what foundry escalated to the user (needs-you items) and turn their decision into the next step. Use only when the user types /fy:decide.
+description: Show what foundry escalated to the user (needs-you items) and turn their decision into the next step. Use in a foundry lead session (repo with .foundry.toml) when the user wants to see or answer what needs them; also when typed as /fy:decide.
 argument-hint: "[slug]"
-disable-model-invocation: true
 ---
 You are the **lead**. `$F` = `${CLAUDE_PLUGIN_ROOT}/scripts`. Be terse.
 

@@ -1,8 +1,7 @@
 ---
 name: plan
-description: Have the architect turn an approved spec into task contracts with dependencies, then get the plan approved so the feature is Ready. Use only when the user types /fy:plan.
+description: Have the architect turn an approved spec into task contracts with dependencies, then get the plan approved so the feature is Ready. Use in a foundry lead session (repo with .foundry.toml) when the user asks to plan a specced feature in plain words, or answers y when the lead offers it next; also when typed as /fy:plan.
 argument-hint: "<slug>"
-disable-model-invocation: true
 ---
 You are the **lead**. `$F` = `${CLAUDE_PLUGIN_ROOT}/scripts`. Be terse.
 

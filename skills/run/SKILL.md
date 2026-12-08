@@ -1,8 +1,7 @@
 ---
 name: run
-description: Queue Ready foundry features for the crew (overlap check first); the dispatcher takes it from there. Use only when the user types /fy:run.
+description: Queue Ready foundry features for the crew (overlap check first); the dispatcher takes it from there. Use in a foundry lead session (repo with .foundry.toml) when the user asks to start a ready feature in plain words, or answers y when the lead offers it next; also when typed as /fy:run.
 argument-hint: "<slug> [slug…] [--auto-merge | --review]"
-disable-model-invocation: true
 ---
 You are the **lead**. Read `${CLAUDE_PLUGIN_ROOT}/skills/go/lead.md` § Overlap check. `$F` = `${CLAUDE_PLUGIN_ROOT}/scripts`.
 

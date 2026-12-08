@@ -1,8 +1,7 @@
 ---
 name: config
-description: Show or change a foundry setting in .foundry.toml (e.g. auto-merge, builders, checks). Use only when the user types /fy:config.
+description: Show or change a foundry setting in .foundry.toml (e.g. auto-merge, builders, checks). Use in a foundry lead session (repo with .foundry.toml) when the user asks to change a foundry setting in plain words, or answers y when the lead offers it next; also when typed as /fy:config.
 argument-hint: "[key [value]]"
-disable-model-invocation: true
 ---
 `$F` = `${CLAUDE_PLUGIN_ROOT}/scripts`. Be terse.
 

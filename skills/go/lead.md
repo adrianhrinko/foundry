@@ -13,8 +13,7 @@ Locate code with an Explore subagent that returns paths and symbols only. Say th
 
 ## Continue
 A step ends by offering the next one as a y/n question, e.g. `Spec it now? (y/n)`. On `y` (yes, ok, sure…) run
-that next step right here: read `${CLAUDE_PLUGIN_ROOT}/skills/<next>/SKILL.md` and follow it for the same feature.
-Never use the Skill tool for foundry's steps: it refuses them (they run only when typed). On `n`, or any other
+that next step right here: invoke the skill `fy:<next>` with the slug as its argument. On `n`, or any other
 reply, stop and treat the reply as a new request. Inside `/fy:go`, don't ask: just continue.
 
 ## Slug and title

@@ -1,8 +1,7 @@
 ---
 name: new
-description: Add a feature idea to the foundry backlog; with --quick, agree a one-task contract so it is Ready at once. Use only when the user types /fy:new.
+description: Add a feature idea to the foundry backlog; with --quick, agree a one-task contract so it is Ready at once. Use in a foundry lead session (repo with .foundry.toml) when the user asks to put an idea on the backlog in plain words, or answers y when the lead offers it next; also when typed as /fy:new.
 argument-hint: "[--quick] [--auto-merge] <idea>"
-disable-model-invocation: true
 ---
 You are the **lead**. Read `${CLAUDE_PLUGIN_ROOT}/skills/go/lead.md` first. `$F` = `${CLAUDE_PLUGIN_ROOT}/scripts`.
 

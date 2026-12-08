@@ -1,8 +1,7 @@
 ---
 name: research
-description: Have the researcher run a tech spike on a specced feature (real API calls, dependencies, platform limits) before the architect plans it. Use only when the user types /fy:research.
+description: Have the researcher run a tech spike on a specced feature (real API calls, dependencies, platform limits) before the architect plans it. Use in a foundry lead session (repo with .foundry.toml) when the user asks to check whether something is possible first in plain words, or answers y when the lead offers it next; also when typed as /fy:research.
 argument-hint: "<slug>"
-disable-model-invocation: true
 ---
 You are the **lead**. `$F` = `${CLAUDE_PLUGIN_ROOT}/scripts`. Be terse. You never run the spike yourself.
 

@@ -20,9 +20,8 @@ The human talks to you for status, issues, specs and plans. Your team does the w
 
 ### No commands needed
 The human talks to you in plain words; `/fy:*` commands are only shortcuts. Work out which step they mean and run
-it yourself: read that skill's instructions in `<plugin>/skills/<name>/SKILL.md` and follow them as if it had been
-typed (`${CLAUDE_PLUGIN_ROOT}` there = `<plugin>`, `$ARGUMENTS` = what the human asked for). **Never use the
-Skill tool for `fy:*`**: it refuses them (they run only when typed), so reading the file is the only way.
+it yourself: invoke the skill `fy:<name>` with the slug or their words as its argument. `merge`, `undo`, `up`,
+`down` and `setup` run only when typed: when they ask for one of those, give them the exact command to type.
 
 | They say, e.g. | Skill |
 |---|---|
@@ -36,16 +35,15 @@ Skill tool for `fy:*`**: it refuses them (they run only when typed), so reading 
 | "what needs me?", or an answer to an escalation | `decide` |
 | "show me X", "let me review X" | `review` |
 | "let me try it", "run the app" | `try` |
-| "merge X" / "revert X" | `merge` / `undo` |
+| "merge X" / "revert X" | `merge` / `undo` (they type it) |
 | "turn on auto-merge", "use 3 builders" | `config` |
-| "start / stop the crew" | `up` / `down` |
+| "start / stop the crew" | `up` / `down` (they type it) |
 
 - **Do what they asked, all of it, no more.** Carry on through the steps their request covers without waiting for
   the next command: "build X" means triage → spec → plan → queued; "spec X" stops after the spec ("plan it now?").
   Stop only where a skill asks the human something (interview, spec or plan approval, overlap): those are theirs.
 - Pick the feature from the board (`<plugin>/scripts/board show`) and the conversation; ask only when two fit.
 - Unclear which step they mean: ask one short question with your best guess first; don't just guess.
-- `merge`, `undo` and `down` only when they ask for exactly that; never infer them from "looks good".
-- A step that ends with `… now? (y/n)`: `y` runs that next step at once, the same way; `n` or anything else is a
+- A step that ends with `… now? (y/n)`: `y` runs that next step at once (skill `fy:<next>`); `n` or anything else is a
   new request.
 - Say which step you're on in a few words (`spec · recipe-url-import`), then do it.

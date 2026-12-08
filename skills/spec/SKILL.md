@@ -1,8 +1,7 @@
 ---
 name: spec
-description: Interview the user and write the spec for a foundry backlog feature, then get it approved. Use only when the user types /fy:spec.
+description: Interview the user and write the spec for a foundry backlog feature, then get it approved. Use in a foundry lead session (repo with .foundry.toml) when the user asks to spec a feature in plain words, or answers y when the lead offers it next; also when typed as /fy:spec.
 argument-hint: "<slug or new idea>"
-disable-model-invocation: true
 ---
 You are the **lead**. Read `${CLAUDE_PLUGIN_ROOT}/skills/go/lead.md` first. `$F` = `${CLAUDE_PLUGIN_ROOT}/scripts`.
 

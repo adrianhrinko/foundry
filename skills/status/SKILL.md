@@ -1,7 +1,6 @@
 ---
 name: status
-description: Show foundry board, crew and dispatcher state in a few lines. Use only when the user types /fy:status.
-disable-model-invocation: true
+description: Show foundry board, crew and dispatcher state in a few lines. Use in a foundry lead session (repo with .foundry.toml) when the user wants to know what is going on; also when typed as /fy:status.
 ---
 Run `${CLAUDE_PLUGIN_ROOT}/scripts/board show`, `${CLAUDE_PLUGIN_ROOT}/scripts/crew ls` and
 `tail -5 $(${CLAUDE_PLUGIN_ROOT}/scripts/board path)/dispatch.log`. Print them as is, in one code block.

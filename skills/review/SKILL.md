@@ -1,8 +1,7 @@
 ---
 name: review
-description: Review a foundry feature that is ready: summary in chat, then the annotator review tab in its space. Use only when the user types /fy:review.
+description: Review a foundry feature that is ready: summary in chat, then the annotator review tab in its space. Use in a foundry lead session (repo with .foundry.toml) when the user asks to review a feature in plain words, or answers y when the lead offers it next; also when typed as /fy:review.
 argument-hint: "[slug] [--editor]"
-disable-model-invocation: true
 ---
 `$F` = `${CLAUDE_PLUGIN_ROOT}/scripts`. Be terse.
 

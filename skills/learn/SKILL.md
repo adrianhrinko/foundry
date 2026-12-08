@@ -1,8 +1,7 @@
 ---
 name: learn
-description: Show the project's foundry learnings, or have the architect distil lessons from a feature into them. Use only when the user types /fy:learn.
+description: Show the project's foundry learnings, or have the architect distil lessons from a feature into them. Use in a foundry lead session (repo with .foundry.toml) when the user asks to see or record learnings in plain words, or answers y when the lead offers it next; also when typed as /fy:learn.
 argument-hint: "[slug]"
-disable-model-invocation: true
 ---
 `$F` = `${CLAUDE_PLUGIN_ROOT}/scripts`. Be terse.
 

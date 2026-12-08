@@ -1,8 +1,7 @@
 ---
 name: try
-description: Run the project's app for the user in a visible "app · <slug>" Herdr tab, from a feature's worktree or the main checkout. Use only when the user types /fy:try.
+description: Run the project's app for the user in a visible "app · <slug>" Herdr tab, from a feature's worktree or the main checkout. Use in a foundry lead session (repo with .foundry.toml) when the user asks to try or run the app in plain words, or answers y when the lead offers it next; also when typed as /fy:try.
 argument-hint: "[slug|main] | stop"
-disable-model-invocation: true
 ---
 `$F` = `${CLAUDE_PLUGIN_ROOT}/scripts`. Agents never run the app; this is for the user. Be terse.
 
