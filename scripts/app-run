@@ -5,11 +5,12 @@
 // started by hand) and warns in the tab when one of them never comes up or goes down while the app runs.
 // [app] prepare runs before run, in view (e.g. a native build); the app starts only when it passes.
 // On exit it stops every process the app started, including ones that outlived their parent (e.g. emulators).
-//   app-run <slug|main> <cwd>
+// A target ([app.targets.<name>]) picks how to run it; prepare and run get ROOT, HOST_IP and the target's env.
+//   app-run <slug|main> <cwd> [target]
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { fail, mainRepo, loadConfig, runMain } from './lib/common.mjs';
+import { fail, mainRepo, loadConfig, runMain, appTarget, hostIp, expandEnv } from './lib/common.mjs';
 import { projectDir } from './lib/store.mjs';
 import { tryLock, unlock, holder } from './lib/lock.mjs';
 import { alive, descendants, listening, procTable, stopAll } from './lib/procs.mjs';
@@ -18,23 +19,24 @@ const dim = (t) => `\x1b[2m${t}\x1b[0m`;
 const warn = (t) => console.log(`\n\x1b[1;33m⚠ ${t}\x1b[0m\n`);
 
 runMain(async () => {
-  const [slug, cwd] = process.argv.slice(2);
-  if (!slug || !cwd) fail('usage: app-run <slug|main> <cwd>');
+  const [slug, cwd, name] = process.argv.slice(2);
+  if (!slug || !cwd) fail('usage: app-run <slug|main> <cwd> [target]');
   const repo = mainRepo(cwd);
   const project = path.basename(repo);
   const cfg = loadConfig(repo);
-  if (!cfg.app?.run) fail('no [app] run in .foundry.toml');
+  const app = appTarget(cfg, name);
+  if (!app.run) fail(`no run command for ${app.name ? `target ${app.name}` : '[app]'} in .foundry.toml`);
   const lock = cfg.lock.name || `app-${project}`;
   if (!tryLock(lock, { project, what: `app ${slug}` })) {
     const h = holder(lock);
     fail(`lock "${lock}" is held by ${h?.project} (${h?.what}); stop that first`);
   }
   const state = path.join(projectDir(project), 'app.json');
-  fs.writeFileSync(state, JSON.stringify({ slug, cwd, terminal: process.env.HC_TERMINAL_ID || null, pid: process.pid, lock, since: new Date().toISOString() }));
+  fs.writeFileSync(state, JSON.stringify({ slug, target: app.name, label: app.label, cwd, terminal: process.env.HC_TERMINAL_ID || null, pid: process.pid, lock, since: new Date().toISOString() }));
   const done = () => { unlock(lock); try { if (JSON.parse(fs.readFileSync(state, 'utf8')).pid === process.pid) fs.rmSync(state); } catch {} };
 
-  console.log(dim(`foundry · ${project} · ${slug} · ${cwd}`));
-  const ports = cfg.app.ports;
+  console.log(dim(`foundry · ${project} · ${slug}${app.name ? ` · ${app.label}` : ''} · ${cwd}`));
+  const ports = app.ports;
   const busy = listening(ports).filter((x) => x.pid !== process.pid);
   if (busy.length) {
     for (const x of busy) console.log(dim(`port ${x.port} is taken by pid ${x.pid} (${x.cmd}): stopping it`));
@@ -69,18 +71,20 @@ runMain(async () => {
   process.on('SIGINT', () => {}); // Ctrl+C is for the app; we stay to clean up
   process.on('SIGTERM', () => stop('SIGTERM'));
   process.on('SIGHUP', () => stop('SIGHUP'));
-  const env = { ...process.env, ROOT: repo }; // main checkout, as for worktree_setup
+  const vars = { ...process.env, ROOT: repo, HOST_IP: hostIp() }; // ROOT = main checkout, as for worktree_setup
+  const env = { ...vars, ...expandEnv(app.env, vars) };
+  for (const [k, v] of Object.entries(expandEnv(app.env, vars))) console.log(dim(`${k}=${v}`));
   const exited = (c) => new Promise((res) => c.on('exit', (code, signal) => res(signal || `exit ${code}`)));
 
   // [app] prepare: runs first, in view (e.g. a native build when it's missing or stale); the app starts only if it passes.
-  if (cfg.app.prepare) {
-    console.log(dim(`$ ${cfg.app.prepare}   (prepare)\n`));
-    child = spawn(cfg.app.prepare, { cwd, shell: true, stdio: 'inherit', env });
+  if (app.prepare) {
+    console.log(dim(`$ ${app.prepare}   (prepare)\n`));
+    child = spawn(app.prepare, { cwd, shell: true, stdio: 'inherit', env });
     const r = await exited(child);
     if (r !== 'exit 0' || stopping) return finish(`\x1b[0m\x1b[1;31mprepare failed (${r}): the app was not started\x1b[0m\x1b[2m`);
   }
 
-  console.log(dim(`$ ${cfg.app.run}\n`));
+  console.log(dim(`$ ${app.run}\n`));
   // Ports: warn when one never comes up, or goes down while the app runs (part of the app died).
   const up = new Set(); const warned = new Set(); const started = Date.now();
   if (ports?.length) watcher = setInterval(() => {
@@ -88,11 +92,11 @@ runMain(async () => {
     for (const p of ports) {
       if (now.has(p)) { up.add(p); warned.delete(p); continue; }
       if (warned.has(p)) continue;
-      if (up.has(p)) { warned.add(p); up.delete(p); warn(`port ${p} stopped listening: part of the app is down. Restart: try ${slug} --replace`); }
+      if (up.has(p)) { warned.add(p); up.delete(p); warn(`port ${p} stopped listening: part of the app is down. Restart: try ${slug}${app.name ? ` ${app.name}` : ''} --replace`); }
       else if (Date.now() - started > 120000) { warned.add(p); warn(`port ${p} is not up after 2 min: part of the app did not start (see the output above)`); }
     }
   }, 5000);
 
-  child = spawn(cfg.app.run, { cwd, shell: true, stdio: 'inherit', env });
+  child = spawn(app.run, { cwd, shell: true, stdio: 'inherit', env });
   finish(`app stopped (${await exited(child)})`);
 });

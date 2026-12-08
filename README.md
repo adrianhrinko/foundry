@@ -47,6 +47,7 @@ flowchart LR
 | 🧵 **Parallel, but tidy** | Every feature gets its own worktree, Herdr space and crew, started only when needed. |
 | 🏠 **Local first** | No GitHub needed, no telemetry. Agents never push, never merge. |
 | 🧠 **It learns** | Mistakes become rules the next plan and review use. |
+| 📱 **Try it your way** | One click runs any feature's branch: simulator, real phone, browser, whatever ways your project defines. |
 | 🎚️ **Your autonomy dial** | Review everything, or let small safe changes merge themselves. |
 
 ## 🚀 Get started

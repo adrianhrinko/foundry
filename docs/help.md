@@ -65,7 +65,7 @@ ask for one in words and the lead gives you the command.
 | `/fy:go <change>` | Shortcut: triage → new (+ spec + plan if needed) → run. |
 | **Review and merge** | |
 | `/fy:review <slug> [--editor]` | Summary in chat + the annotator review tab in the feature's space (or the worktree in your editor). |
-| `/fy:try [slug\|main] \| stop` | Runs the app (`[app] run`) in a visible tab: from a feature's branch or your main checkout. |
+| `/fy:try [slug\|main] [target] \| stop` | Runs the app in a visible tab: from a feature's branch or your main checkout, the way you pick (`[app.targets.*]`: simulator, phone, …; asks when there are several). |
 | `/fy:merge <slug>` | Merges into the base branch in your main checkout (refuses safely on conflicts or your own changes in the way). |
 | `/fy:undo <slug>` | Reverts a merged feature with a new commit and puts it back in Ideas. |
 | **When something needs you** | |
@@ -79,7 +79,7 @@ ask for one in words and the lead gives you the command.
   checks and files), **Overview** (summary: changes, checks, agent review, decisions, effort) and **Activity**.
   Buttons by state: **Spec in lead** (idea) · **Plan in lead** (specced) · **Approve plan** (the tasks on the Brief,
   the architect's or your own from Edit) · **Start** (only when it doesn't start by itself, or is held: "Start anyway") ·
-  **Edit** · **Review** · **Merge** (click twice) · **Try** · **Editor** · **Builder** · **Auto-merge**.
+  **Edit** · **Review** · **Merge** (click twice) · **Try** (asks how, when the app has several targets) · **Editor** · **Builder** · **Auto-merge**.
 - **Spec in lead** / **Plan in lead** type `/fy:spec <slug>` / `/fy:plan <slug>` into your `lead` session (when it's idle)
   and switch to it: interviews and the architect's questions happen in chat, not on the board.
 - **Edit** turns the Brief into two editors, Spec (`spec.md`) and Tasks (`tasks.md`); **Save** applies the tasks to the
@@ -100,7 +100,8 @@ ask for one in words and the lead gives you the command.
 | `max_fix_rounds` | Automatic fix rounds before the architect (then you) is asked. |
 | `worktree_setup` | Commands run in each new worktree (copy env files from `$ROOT`, install deps). |
 | `[checks]` | Commands verify runs, in order, for every feature (build included). |
-| `[app] run`, `ready`, `ports`, `prepare` | Your dev command for `/fy:try`; agents never run the app. `prepare`: runs first in the app tab (e.g. a native dev build); the app starts only if it passes. Both get `$ROOT` (main checkout). `ports`: whatever listens on them is stopped before it starts (leftovers, apps started by hand); the tab warns if one goes down. |
+| `[app] run`, `ready`, `ports`, `prepare` | Your dev command for `/fy:try`; agents never run the app. `prepare`: runs first in the app tab (e.g. a native dev build); the app starts only if it passes. Both get `$ROOT` (main checkout) and `$HOST_IP` (this machine's LAN address). `ports`: whatever listens on them is stopped before it starts (leftovers, apps started by hand); the tab warns if one goes down. |
+| `[app.targets.<name>]` | Ways to run the app (`label`, plus any `[app]` key to override, and `env = ["KEY=value"]` with `$ROOT`/`$HOST_IP`). The first is the default; **Try** on the board asks which one. E.g. `sim` and `device` with `env = ["EXPO_PUBLIC_EMULATOR_HOST=$HOST_IP"]` so a phone reaches the emulators on this machine. |
 | `[lock] name`, `checks` | Machine-wide lock for fixed ports/emulators, shared by `try` and the listed checks. |
 | `[review] depth`, `editor` | `auto` (by lane) · `basic` · `deep`; editor for "Editor". |
 | `[merge] auto` | `never` (default) · `quick` · `always`: which features may merge without your review. |

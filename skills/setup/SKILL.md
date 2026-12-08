@@ -27,6 +27,9 @@ run = "<dev command>"
 ready = "<text it prints when up>" # optional
 ports = [<port>, …]                # optional: the ports it listens on; freed before it starts, watched while it runs
 prepare = "<cmd>"                  # optional: runs first, in view (e.g. build/install a native dev build when missing)
+# [app.targets.<name>]             # optional, one per way to run it (simulator, device, browser…); the first is the
+# label = "<shown on Try>"         # default. Any [app] key overrides [app] for this target; env = ["KEY=value", …]
+# env = ["API_HOST=$HOST_IP"]      # with $ROOT and $HOST_IP (this machine's LAN address, for phones/emulators)
 
 [review]                           # optional: "Open in editor" on the board uses this (else cursor/code/zed)
 editor = "<cursor|code|zed|…>"
@@ -49,6 +52,8 @@ checks = ["<checks that need it, e.g. test>"]
    - `worktree_setup` copies (with `$ROOT` = the main checkout) the gitignored files the app or tests need, found with
      `git ls-files -o -i --exclude-standard` (env, secrets, local config; not build output or dependency folders),
      keeping their subpaths. Then the install command.
+   - `[app.targets.*]`: only when the project clearly has several ways to run (e.g. iOS + Android, simulator +
+     device scripts); otherwise leave them out.
    - `[lock]`: ask the user only when tests or the app clearly start emulators/servers on fixed ports.
 3. Write `.foundry.toml`, then run `$F/board init` and `$F/ui install`. Tell the user to commit `.foundry.toml` when it
    suits them (don't commit it yourself).

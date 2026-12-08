@@ -23,7 +23,7 @@ export default class FoundryBoard extends View {
     this.scripts = p.scripts;
     this.repo = p.repo;
     this.dir = `${home()}/.foundry/${p.project}`;
-    this.board = null; this.crew = {}; this.log = []; this.msg = null; this.confirmMerge = null;
+    this.board = null; this.crew = {}; this.log = []; this.msg = null; this.confirmMerge = null; this.tryPick = null; this.targets = [];
     this.page = null; this.tab = "brief"; this.summary = ""; this.spec = ""; this.editing = null;
     this.reload(cx);
     // Redraws after clicks and background actions: handlers set flags, this loop (a live context) applies them.
@@ -62,9 +62,28 @@ export default class FoundryBoard extends View {
     this.needReload = true;
   }
 
+  // Try: with several ways to run the app ([app.targets.*]) it asks which one first, in a row under the buttons.
+  async tryApp(f) {
+    if (this.tryPick === f.slug) { this.tryPick = null; this.dirty = true; return; }
+    const r = await exec(`${this.scripts}/try`, ["--targets"], { cwd: this.repo }).catch(() => ({ code: 1 }));
+    const targets = r.code === 0 ? parse((r.stdout || "").trim(), []) : [];
+    if (targets.length > 1) { this.targets = targets; this.tryPick = f.slug; this.msg = null; this.dirty = true; return; }
+    this.act("Try", `${this.scripts}/try`, [f.slug, "--replace"]);
+  }
+
+  tryRow(f, t) {
+    const running = (x) => this.app?.slug === f.slug && this.app?.target === x.name;
+    return h_flex().px(14).pt(6).gap(8).items_center()
+      .child(div().text_size(12.5).text_color(t.muted).child("Try on:"))
+      .children(this.targets.map((x, i) => this.btn(t, `try-${x.name}`, running(x) ? `${x.label} (running)` : x.label, (_e, ecx) => {
+        this.tryPick = null; this.act("Try", `${this.scripts}/try`, [f.slug, x.name, "--replace"]); ecx.notify();
+      }, i === 0)))
+      .child(this.btn(t, "try-cancel", "Cancel", (_e, ecx) => { this.tryPick = null; ecx.notify(); }));
+  }
+
   openPage(ecx, f) {
     this.stopEditing();
-    this.page = f.slug; this.tab = ["review", "done"].includes(f.state) ? "overview" : "brief"; this.summary = ""; this.spec = ""; this.msg = null; this.confirmMerge = null; this.confirmStart = null;
+    this.page = f.slug; this.tab = ["review", "done"].includes(f.state) ? "overview" : "brief"; this.summary = ""; this.spec = ""; this.msg = null; this.confirmMerge = null; this.confirmStart = null; this.tryPick = null;
     this.needReload = true; ecx.notify();
   }
 
@@ -137,7 +156,7 @@ export default class FoundryBoard extends View {
           const label = f.auto_merge === "yes" ? "Auto-merge: on" : f.auto_merge === "no" ? "Auto-merge: off" : "Auto-merge: policy";
           return e.child(this.btn(t, "automerge", label, () => this.act("Auto-merge", `${s}/board`, ["feature", "set", f.slug, `auto_merge=${next}`, "--project", this.project])));
         })
-        .when(Boolean(f.worktree), (e) => e.child(this.btn(t, "try", this.app?.slug === f.slug ? "App running" : "Try", () => this.act("Try", `${s}/try`, [f.slug, "--replace"]))))
+        .when(Boolean(f.worktree), (e) => e.child(this.btn(t, "try", this.app?.slug === f.slug ? `App running${this.app.label && this.app.target ? ` · ${this.app.label}` : ""}` : "Try", () => this.tryApp(f))))
         .when(Boolean(f.worktree), (e) => e.child(this.btn(t, "editor", "Editor", () => this.act("Editor", `${s}/review`, [f.slug, "--editor"]))))
         .when(Boolean(agent), (e) => e.child(this.btn(t, "focus", "Builder", () => run("agent.focus", { terminal: agent })))))
       .child(h_flex().px(14).pt(4).gap(8).text_size(12).text_color(t.muted)
@@ -145,6 +164,7 @@ export default class FoundryBoard extends View {
         .when(Boolean(f.attention), (e) => e.child(div().text_color(t.blocked).child(`⚠ ${f.attention}`)))
         .when(f.state === "ready" && Boolean(f.held), (e) => e.child(div().text_color(t.blocked).child(`⏸ ${f.held}`)))
         .when(Boolean(this.msg), (e) => e.child(div().text_color(t.foreground).child(this.msg))))
+      .when(this.tryPick === f.slug, (e) => e.child(this.tryRow(f, t)))
       .child(h_flex().px(8).pt(6)
         .child(tab("brief", "Brief"))
         .child(tab("overview", "Overview"))
@@ -287,7 +307,7 @@ export default class FoundryBoard extends View {
         .when(Object.values(this.board.attention || {}).includes("blocked"), (el) => el.child(div().text_size(12).text_color(t.blocked)
           .child(`${Object.keys(this.board.attention).filter((a) => this.board.attention[a] === "blocked").join(", ")} asking you (its tab)`)))
         .child(div().text_size(12).text_color(t.dim).child(this.crew.dispatcher ? "dispatcher on" : "dispatcher off"))
-        .when(Boolean(this.app), (el) => el.child(div().text_size(12).text_color(t.working).child(`app · ${this.app.slug} running`)))
+        .when(Boolean(this.app), (el) => el.child(div().text_size(12).text_color(t.working).child(`app · ${this.app.slug}${this.app.target ? ` · ${this.app.label}` : ""} running`)))
         .child(div().flex_1())
         .child(div().text_size(11.5).text_color(t.dim).truncate().child(this.log.at(-1) ?? "")))
       .child(this.boardView(t));

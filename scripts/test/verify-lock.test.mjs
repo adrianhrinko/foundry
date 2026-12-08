@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync, spawn, execFileSync } from 'node:child_process';
-import { normalizeConfig, parseToml } from '../lib/common.mjs';
+import { normalizeConfig, parseToml, appTarget, expandEnv } from '../lib/common.mjs';
 
 const S = path.join(import.meta.dirname, '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'foundry-verify-'));
@@ -66,5 +66,41 @@ test('try without an [app] fails clearly; --status works', () => {
   assert.match(sh(`${S}/try`, ['--status']).out, /no app running/);
   const r = sh(`${S}/try`, ['main']);
   assert.notEqual(r.code, 0);
-  assert.match(r.err, /no \[app\] run command/);
+  assert.match(r.err, /no \[app\]/);
+});
+
+test('config: [app.targets.<name>] inherit from [app], first is the default, bad ones refused', () => {
+  const c = normalizeConfig(parseToml('[app]   # comment\nrun = "pnpm dev"\nports = [8081]\nprepare = "sim-build"\n[app.targets.sim]  # default\nlabel = "iOS Simulator"\n[app.targets.device]\nlabel = "iPhone"\nprepare = "device-build"\nenv = ["HOST=$HOST_IP", "URL=http://${HOST_IP}:8081"]\n'));
+  assert.deepEqual(Object.keys(c).filter((k) => k.startsWith('app.')), [], 'no flat section keys left over');
+  assert.deepEqual(c.app.targets.map((x) => x.name), ['sim', 'device']);
+  assert.deepEqual(appTarget(c), { run: 'pnpm dev', ports: [8081], prepare: 'sim-build', name: 'sim', label: 'iOS Simulator' });
+  const d = appTarget(c, 'device');
+  assert.deepEqual([d.run, d.prepare, d.ports], ['pnpm dev', 'device-build', [8081]]);
+  assert.deepEqual(expandEnv(d.env, { HOST_IP: '10.0.0.5' }), { HOST: '10.0.0.5', URL: 'http://10.0.0.5:8081' });
+  assert.throws(() => appTarget(c, 'web'), /no target "web" \(targets: sim, device\)/);
+  const plain = normalizeConfig(parseToml('[app]\nrun = "pnpm dev"\n'));
+  assert.deepEqual(appTarget(plain), { name: null, label: 'app', run: 'pnpm dev' }, 'no targets: [app] as today');
+  assert.throws(() => appTarget(plain, 'sim'), /no targets defined/);
+  assert.throws(() => normalizeConfig(parseToml('[app]\nrun = "x"\n[app.targets.a]\nenv = ["no equals"]\n')), /env must be a list/);
+  const only = normalizeConfig(parseToml('[app.targets.web]\nrun = "vite"\n'));
+  assert.equal(appTarget(only).run, 'vite', 'targets alone, without [app]');
+});
+
+test('try --targets lists them; app-run runs the chosen target with its env, ROOT and HOST_IP', () => {
+  const r2 = path.join(tmp, 'multi');
+  fs.mkdirSync(r2);
+  g(['init', '-q', '-b', 'main'], r2);
+  fs.writeFileSync(path.join(r2, '.foundry.toml'), '[app]\nrun = "echo run MODE=$MODE HOST=$HOST ROOT=$ROOT"\nprepare = "echo prep-base"\n[lock]\nname = "targets-test"\n[app.targets.sim]\nlabel = "Simulator"\nenv = ["MODE=sim"]\n[app.targets.device]\nlabel = "Phone"\nprepare = "echo prep-device"\nenv = ["MODE=device", "HOST=$HOST_IP"]\n');
+  sh(`${S}/board`, ['init'], r2);
+  assert.deepEqual(JSON.parse(sh(`${S}/try`, ['--targets'], r2).out), [{ name: 'sim', label: 'Simulator' }, { name: 'device', label: 'Phone' }]);
+  const dev = sh('node', [`${S}/app-run`, 'main', r2, 'device'], r2);
+  assert.equal(dev.code, 0, dev.err);
+  assert.match(dev.out, /main · Phone/);
+  assert.match(dev.out, /prep-device/);
+  assert.match(dev.out, new RegExp(`run MODE=device HOST=\\d+\\.\\d+\\.\\d+\\.\\d+ ROOT=${fs.realpathSync(r2)}`));
+  const sim = sh('node', [`${S}/app-run`, 'main', r2], r2);
+  assert.match(sim.out, /main · Simulator/);
+  assert.match(sim.out, /prep-base/, 'inherits prepare from [app]');
+  assert.match(sim.out, /run MODE=sim HOST= /);
+  assert.notEqual(sh('node', [`${S}/app-run`, 'main', r2, 'web'], r2).code, 0);
 });

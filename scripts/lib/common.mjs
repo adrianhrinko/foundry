@@ -33,7 +33,7 @@ export function parseToml(text) {
   for (const [n, raw] of text.split('\n').entries()) {
     const line = raw.replace(/^\s+|\s+$/g, '');
     if (!line || line.startsWith('#')) continue;
-    const sec = line.match(/^\[([A-Za-z0-9_.-]+)\]$/);
+    const sec = line.match(/^\[([A-Za-z0-9_.-]+)\]\s*(#.*)?$/);
     if (sec) { cur = out[sec[1]] = out[sec[1]] || {}; continue; }
     const kv = line.match(/^([A-Za-z0-9_-]+)\s*=\s*(.+?)\s*(#[^"'\]]*)?$/);
     if (!kv) fail(`.foundry.toml line ${n + 1}: cannot parse "${line}"`);
@@ -65,6 +65,9 @@ export function loadConfig(repo) {
 //   [app]     run = "…"  ready = "text printed when up"     (only ever started by you, via /fy:try)
 //             ports = [8080, …]   freed before it starts (whatever listens there is stopped), watched while it runs
 //             prepare = "…"       runs first, in the app tab (e.g. a native build); the app starts only if it passes. Both get env ROOT = main checkout
+//   [app.targets.<name>]  label = "…"  plus any [app] key; env = ["KEY=value", …] ($ROOT, $HOST_IP expanded)
+//             ways to run the app (simulator, device, browser…); a target inherits what it doesn't set from [app];
+//             the first one is the default. None: [app] itself is the only way.
 //   [lock]    name = "…"  checks = ["test"]   machine-wide lock shared by the app and these checks
 export function normalizeConfig(raw) {
   const cfg = { base_branch: 'main', worktree_setup: [], max_fix_rounds: 2, builders: 2, ...raw };
@@ -74,7 +77,18 @@ export function normalizeConfig(raw) {
   }
   for (const [k, v] of Object.entries(cfg.checks)) if (typeof v !== 'string' || !v.trim()) fail(`.foundry.toml: checks.${k} must be a command string`);
   cfg.app = raw.app || (raw.run_app ? { run: raw.run_app, ready: raw.app_ready } : null);
-  if (cfg.app?.ports !== undefined && !(Array.isArray(cfg.app.ports) && cfg.app.ports.every((p) => Number.isInteger(p) && p > 0 && p < 65536))) fail('.foundry.toml: [app] ports must be a list of port numbers');
+  const targets = [];
+  for (const k of Object.keys(raw)) {
+    const m = k.match(/^app\.targets\.([A-Za-z0-9_-]+)$/);
+    if (!m) continue;
+    delete cfg[k];
+    targets.push({ name: m[1], label: m[1], ...raw[k] });
+  }
+  if (targets.length) cfg.app = { ...(cfg.app || {}), targets };
+  for (const [where, a] of [['[app]', cfg.app], ...targets.map((t) => [`[app.targets.${t.name}]`, t])]) {
+    if (a?.ports !== undefined && !(Array.isArray(a.ports) && a.ports.every((p) => Number.isInteger(p) && p > 0 && p < 65536))) fail(`.foundry.toml: ${where} ports must be a list of port numbers`);
+    if (a?.env !== undefined && !(Array.isArray(a.env) && a.env.every((e) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(e)))) fail(`.foundry.toml: ${where} env must be a list of "KEY=value" strings`);
+  }
   cfg.lock = { name: null, checks: [], ...(raw.lock || {}) };
   if (cfg.lock.checks.length && !cfg.lock.name) cfg.lock.name = 'default';
   // [merge]: which features may merge without your review (see lib/policy.mjs). Default: none.
@@ -85,6 +99,38 @@ export function normalizeConfig(raw) {
   cfg.run = { auto_start: true, ...(raw.run || {}) };
   if (typeof cfg.run.auto_start !== 'boolean') fail('.foundry.toml: [run] auto_start must be true or false');
   return cfg;
+}
+
+// How to run the app for `try`: the named target (default: the first), merged over [app]; without targets, [app].
+export function appTarget(cfg, name) {
+  if (!cfg.app) fail('no [app] in .foundry.toml');
+  const { targets = [], ...base } = cfg.app;
+  if (!targets.length) {
+    if (name) fail(`no [app.targets.${name}] in .foundry.toml (no targets defined)`);
+    return { name: null, label: 'app', ...base };
+  }
+  const t = name ? targets.find((x) => x.name === name) : targets[0];
+  if (!t) fail(`no target "${name}" (targets: ${targets.map((x) => x.name).join(', ')})`);
+  return { ...base, ...t };
+}
+
+// This machine's address on the local network: what a phone or an Android emulator uses to reach dev servers here.
+export function hostIp() {
+  const nets = Object.entries(os.networkInterfaces())
+    .filter(([n]) => !/^(lo|utun|bridge|docker|veth|awdl|llw|vmnet|vboxnet|tun|tap)/.test(n))
+    .flatMap(([n, a]) => a.filter((x) => x.family === 'IPv4' && !x.internal).map((x) => ({ n, ip: x.address })));
+  const pick = nets.find((x) => /^(en|eth|wl)/.test(x.n)) || nets[0];
+  return pick ? pick.ip : '127.0.0.1';
+}
+
+// Expands $NAME / ${NAME} in "KEY=value" entries, from vars.
+export function expandEnv(entries = [], vars) {
+  const out = {};
+  for (const e of entries) {
+    const i = e.indexOf('=');
+    out[e.slice(0, i)] = e.slice(i + 1).replace(/\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/g, (m, k) => vars[k] ?? out[k] ?? m);
+  }
+  return out;
 }
 
 export function runMain(main) {

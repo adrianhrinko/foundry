@@ -13,13 +13,13 @@ export function setKey(text, key, value) {
   const [section, name] = key.includes('.') ? key.split(/\.(.+)/) : [null, key];
   const lines = text.split('\n');
   const line = `${name} = ${tomlValue(value)}`;
-  let start = section ? lines.findIndex((l) => l.trim() === `[${section}]`) : 0;
+  let start = section ? lines.findIndex((l) => l.replace(/\s+#.*$/, '').trim() === `[${section}]`) : 0;
   if (section && start < 0) {
     while (lines.length && lines.at(-1).trim() === '') lines.pop();
     return `${lines.join('\n')}\n\n[${section}]\n${line}\n`;
   }
   if (section) start += 1;
-  let end = lines.findIndex((l, i) => i >= start && /^\s*\[[^\]]+\]\s*$/.test(l));
+  let end = lines.findIndex((l, i) => i >= start && /^\s*\[[^\]]+\]\s*(#.*)?$/.test(l));
   if (end < 0) end = lines.length;
   const keyRe = new RegExp(`^\\s*${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*=`);
   const at = lines.findIndex((l, i) => i >= start && i < end && keyRe.test(l));

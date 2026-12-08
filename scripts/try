@@ -1,15 +1,17 @@
 #!/usr/bin/env node
 // Run the project's app for you, in a visible "app · <slug>" tab in this project's Herdr space.
 // Agents never call this: the app is yours. One app tab per project; one lock holder per machine-wide lock.
-//   try [slug|main] [--replace] [--take]   start (main = your main checkout); --replace stops this project's
+//   try [slug|main] [target] [--replace] [--take]   start (main = your main checkout) as the target says
+//                                          ([app.targets.<target>]; default: the first); --replace stops this project's
 //                                          running app first; --take also stops another project's app holding the lock
+//   try --targets                          the ways to run it, as JSON [{name, label}] ([] = just [app])
 //   try --stop [slug]                      stop the app (only if it runs <slug>, when given)
 //   try --status
 // Exit codes: 0 ok · 3 another app of this project runs (use --replace) · 4 lock busy elsewhere (--take for apps)
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { fail, mainRepo, loadConfig, runMain } from './lib/common.mjs';
+import { fail, mainRepo, loadConfig, runMain, appTarget } from './lib/common.mjs';
 import { readBoard, projectDir } from './lib/store.mjs';
 import { holder } from './lib/lock.mjs';
 import { herdr, herdrSpaces, projectSpace, spaceByFolder } from './lib/agents.mjs';
@@ -26,7 +28,7 @@ async function stop(app, lock) {
 runMain(async () => {
   const args = process.argv.slice(2);
   const flag = (f) => args.includes(f);
-  const target = args.find((a) => !a.startsWith('--')) || 'main';
+  const [target = 'main', name] = args.filter((a) => !a.startsWith('--'));
   const repo = mainRepo();
   const project = path.basename(repo);
   const cfg = loadConfig(repo);
@@ -36,15 +38,19 @@ runMain(async () => {
   try { app = JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch {}
   if (app && !(app.terminal ? hcLive(app.terminal) : holder(lock)?.pid === app.pid)) app = null;
 
-  if (flag('--status')) return console.log(app ? `app · ${app.slug} running (${app.terminal})` : 'no app running');
+  if (flag('--targets')) return console.log(JSON.stringify((cfg.app?.targets || []).map(({ name: n, label }) => ({ name: n, label }))));
+  const shown = (a) => `app · ${a.slug}${a.target ? ` · ${a.label}` : ''}`;
+  if (flag('--status')) return console.log(app ? `${shown(app)} running (${app.terminal})` : 'no app running');
   if (flag('--stop')) {
     const only = args.find((a) => !a.startsWith('--'));
     if (!app || (only && app.slug !== only)) return console.log('nothing to stop');
     await stop(app, lock);
-    return console.log(`app · ${app.slug} stopped`);
+    return console.log(`${shown(app)} stopped`);
   }
 
-  if (!cfg.app?.run) fail('no [app] run command in .foundry.toml');
+  const t = appTarget(cfg, name);
+  if (!t.run) fail(`no run command for ${t.name ? `target ${t.name}` : '[app]'} in .foundry.toml`);
+  const want = shown({ slug: target, target: t.name, label: t.label });
   let cwd = repo;
   if (target !== 'main') {
     const f = readBoard(project).features[target] || fail(`no feature ${target}`);
@@ -52,12 +58,12 @@ runMain(async () => {
   }
 
   if (app) {
-    if (app.slug === target) {
+    if (app.slug === target && (app.target ?? null) === t.name) {
       const tab = herdrSpaces().flatMap((s) => s.tabs).find((tb) => tb.terminals.some((x) => x.terminal === app.terminal));
       if (tab) herdr(['do', 'tab.select', '--id', tab.id]);
-      return console.log(`app · ${target} already running`);
+      return console.log(`${want} already running`);
     }
-    if (!flag('--replace')) { console.log(`app · ${app.slug} is running; --replace stops it and starts ${target}`); process.exitCode = 3; return; }
+    if (!flag('--replace')) { console.log(`${shown(app)} is running; --replace stops it and starts ${want}`); process.exitCode = 3; return; }
     await stop(app, lock);
   }
   const h = holder(lock);
@@ -71,13 +77,13 @@ runMain(async () => {
     for (let i = 0; i < 20 && holder(lock); i++) await sleep(500);
   }
 
-  const argv = ['node', path.join(S, 'app-run'), target, cwd];
+  const argv = ['node', path.join(S, 'app-run'), target, cwd, ...(t.name ? [t.name] : [])];
   const spaces = herdrSpaces();
   // A feature's app opens in that feature's own space (next to its builder); main in the project space.
   const space = spaces.length ? (target !== 'main' && spaceByFolder(cwd, spaces)) || projectSpace(repo, spaces) : null;
   if (!space) return console.log(`No Herdr space found. Run it yourself:\n  ${argv.map((a) => JSON.stringify(a)).join(' ')}`);
-  const r = herdr(['do', 'tab.new', '--space', space.id, '--name', `app · ${target}`, '--folder', cwd, '--argv', JSON.stringify(argv)]);
+  const r = herdr(['do', 'tab.new', '--space', space.id, '--name', want, '--folder', cwd, '--argv', JSON.stringify(argv)]);
   if (!r?.terminal) fail('could not open the app tab');
   try { execFileSync('hc', ['label', r.terminal, `foundry.project=${project}`, 'foundry.role=app'], { stdio: 'ignore' }); } catch {}
-  console.log(`app · ${target} started in its tab`);
+  console.log(`${want} started in its tab`);
 });
