@@ -115,7 +115,7 @@ Auto-merge happens only when: the agent review approves, all checks pass, no age
 | Who | What | Where |
 |---|---|---|
 | **lead** | your Claude session; talk to it in plain words or use the commands: status, issues, specs, plans; hands all code work to the crew and changes code only when you say so explicitly. `/fy:up` keeps this role in `CLAUDE.local.md` (main checkout, kept out of git) | your tab, named `lead` |
-| **dispatcher** | no-LLM script, always on: routes reports, runs checks/verify, starts agents when there's a job, merges by policy, flags you (shows *blocked*) | `dispatcher` tab |
+| **dispatcher** | no-LLM script, always on: routes reports, runs checks/verify, starts agents when there's a job, merges by policy, flags you (shows *blocked*); restarts itself with the new code after a foundry update, once no check is running | `dispatcher` tab |
 | **builder-&lt;slug&gt;** | builds one feature, commits locally, never pushes or merges; from start to merge | the feature's own space |
 | **reviewer-&lt;slug&gt;** | reviews the feature before you see it; from its first review to merge (keeps its findings for re-reviews) | the feature's own space |
 | **researcher-&lt;slug&gt;** | tech spike before planning: tests external APIs, dependencies and platform/account constraints from a scratch folder, writes `research.md` for you and the architect; never touches the repo; stops after it | `researcher · <slug>` tab |

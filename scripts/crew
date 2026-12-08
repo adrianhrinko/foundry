@@ -43,7 +43,8 @@ runMain(() => {
       if (todo.length && !space && !process.env.FOUNDRY_NO_HERDR) console.error('crew: no Herdr space found for this session; running the crew in the background (hc ls)');
       for (const agent of todo) {
         const pass = process.env.FOUNDRY_CREW_CMD ? [`FOUNDRY_CREW_CMD=${process.env.FOUNDRY_CREW_CMD}`] : [];
-        const argv = agent === 'dispatcher' ? ['env', ...crewEnv(), ...pass, 'node', path.join(ROOT, 'scripts', 'dispatch')] : agentArgv({ agent, project, repo, cfg });
+        // The dispatcher restarts itself after a foundry update (exit 75); the loop keeps its tab.
+        const argv = agent === 'dispatcher' ? ['env', ...crewEnv(), ...pass, 'sh', '-c', 'while node "$0"; [ $? -eq 75 ]; do :; done', path.join(ROOT, 'scripts', 'dispatch')] : agentArgv({ agent, project, repo, cfg });
         let t = null;
         // One tab per shared agent, named after it, so Herdr's agents list reads "myapp · reviewer".
         if (space) {

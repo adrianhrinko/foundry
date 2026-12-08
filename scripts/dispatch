@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { spawn, execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import { mainRepo, loadConfig, runMain } from './lib/common.mjs';
 import { withBoard, readBoard, inboxFile, projectDir, featureDir } from './lib/store.mjs';
 import { parseReport, applyEvent, reconcile, attentionState } from './lib/rules.mjs';
@@ -66,13 +67,34 @@ function ctx() {
   };
 }
 
+let running = 0; // checks, verify and other scripts in flight: a restart waits for them
 function run(cmd, args) {
+  running++;
   return new Promise((resolve) => {
     const p = spawn(cmd, args, { cwd: repo, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     p.stdout.on('data', (d) => (out += d)); p.stderr.on('data', (d) => (out += d));
-    p.on('close', (code) => resolve({ code, out: out.trim() }));
+    p.on('close', (code) => { running--; resolve({ code, out: out.trim() }); });
   });
+}
+
+// Its own code (this file + lib). When foundry is updated, the dispatcher exits with RESTART once nothing is in
+// flight, and its tab's loop (crew up) starts the new code. All state is on disk, so nothing is lost.
+const RESTART = 75;
+const codeVersion = () => {
+  const h = crypto.createHash('sha1');
+  const lib = path.join(S, 'lib');
+  for (const f of [path.join(S, 'dispatch'), ...fs.readdirSync(lib).filter((n) => n.endsWith('.mjs')).sort().map((n) => path.join(lib, n))]) h.update(fs.readFileSync(f));
+  return h.digest('hex');
+};
+const version = codeVersion();
+function restartIfUpdated() {
+  if (running) return;
+  let now;
+  try { now = codeVersion(); } catch { return; } // mid-update: try again later
+  if (now === version) return;
+  log('foundry updated: restarting the dispatcher with the new code', '·');
+  process.exit(RESTART);
 }
 
 // The last job file per agent, so a crashed agent can get it again.
@@ -255,4 +277,5 @@ runMain(() => {
   fs.watchFile(inboxFile(project), { interval: 1000 }, readInbox);
   followEvents();
   setInterval(() => handle(null, 'tick'), 30_000);
+  setInterval(restartIfUpdated, 5_000);
 });
