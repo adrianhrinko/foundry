@@ -42,6 +42,9 @@ both when you add or spec it (`board feature set <slug> after=a,b epic=<name>`).
 feature only **starts** once every predecessor is merged. One exception: if the only open predecessor is in review,
 you can start on top of it (Start anyway / `/fy:run` asks); its branch grows from that one, picks up its fixes, and
 merges after it. `board next` (also in `/fy:status`) lists what can move now, first things first, and what waits.
+On the board, columns before work starts are in that order too (Queued: the order the crew takes them); a card that
+can't start yet says `⛓ after …`, and each epic has its own colour (stripe and name). **Group: epic** in the header
+shows one swimlane per epic.
 
 Two human gates, both yours: **what to build** (contract or spec + plan) and **what was built** (review + merge).
 The second one can be automated per project or feature with the merge policy (see Settings).

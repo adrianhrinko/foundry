@@ -21,6 +21,32 @@ const COLUMNS = [
 ];
 // States a feature can be deleted in (no code yet); the same list as scripts/board's.
 const DELETABLE = ["idea", "specced", "researching", "planning", "planned", "ready"];
+// Dependencies (f.after, f.epic): the same rules as blockers()/depth() in scripts/lib/store.mjs.
+const PRE = ["idea", "specced", "researching", "planning", "planned", "ready", "queued"]; // not started yet
+function blockers(b, f) {
+  const hard = [], review = [];
+  for (const s of f.after || []) {
+    const p = b.features[s];
+    if (!p) hard.push(`${s} (unknown)`);
+    else if (p.state === "done") continue;
+    else if (p.state === "review") review.push(s);
+    else hard.push(`${s} (${p.state})`);
+  }
+  if (!hard.length && review.length > 1) return { hard: review.map((s) => `${s} (review)`), soft: null };
+  return { hard, soft: hard.length ? null : review[0] || null };
+}
+function depth(b, f, memo) {
+  if (f.slug in memo) return memo[f.slug];
+  const open = (f.after || []).map((s) => b.features[s]).filter((p) => p && p.state !== "done");
+  return (memo[f.slug] = open.length ? 1 + Math.max(...open.map((p) => depth(b, p, memo))) : 0);
+}
+// An epic's colour: one of the theme's ANSI colours, picked by its name, so it stays the same everywhere.
+const EPIC_COLORS = ["ansi4", "ansi5", "ansi6", "ansi2", "ansi3", "ansi1", "ansi12", "ansi13", "ansi14", "ansi10", "ansi11", "ansi9"];
+const epicColor = (t, name) => {
+  let h = 0;
+  for (const c of name) h = (h * 31 + c.charCodeAt(0)) | 0;
+  return t[EPIC_COLORS[Math.abs(h) % EPIC_COLORS.length]] ?? t.accent;
+};
 const parse = (text, fallback) => { try { return text ? JSON.parse(text) : fallback; } catch { return fallback; } };
 export default class FoundryBoard extends View {
   init(_props, cx) {
@@ -30,7 +56,7 @@ export default class FoundryBoard extends View {
     this.repo = p.repo;
     this.dir = `${home()}/.foundry/${p.project}`;
     this.board = null; this.crew = {}; this.log = []; this.msg = null; this.confirmMerge = null; this.tryPick = null; this.targets = [];
-    this.page = null; this.tab = "brief"; this.summary = ""; this.spec = ""; this.editing = null;
+    this.page = null; this.groupByEpic = false; this.tab = "brief"; this.summary = ""; this.spec = ""; this.editing = null;
     this.reload(cx);
     // Redraws after clicks and background actions: handlers set flags, this loop (a live context) applies them.
     this.needReload = false; this.dirty = false;
@@ -149,37 +175,77 @@ export default class FoundryBoard extends View {
   }
 
   // ---------- board ----------
+  // A ticket: epic stripe on the left; "⛓ after …" while it can't start yet (dimmed when nothing lets it start).
   card(f, t) {
     const tasks = Object.values(f.tasks || {});
     const done = tasks.filter((x) => x.state === "done").length;
     const alert = f.state === "needs-you", inReview = f.state === "review";
     const sub = [f.lane, f.phase, f.builder].filter(Boolean).join(" · ");
-    return v_flex().id(`card-${f.slug}`).w_full().gap(4).p(10).rounded(6).bg(t.raised)
+    const bl = PRE.includes(f.state) ? blockers(this.board, f) : { hard: [], soft: null };
+    const chain = bl.hard.length ? `⛓ after ${bl.hard.join(", ")}` : bl.soft ? `⛓ after ${bl.soft} (in review: can build on it)` : null;
+    const held = f.state === "ready" && f.held && !f.held.startsWith("after ") ? f.held : null; // other reasons (shared files)
+    return h_flex().id(`card-${f.slug}`).w_full().items_stretch().rounded(6).bg(t.raised).overflow_hidden()
       .border_1().border_color(alert ? t.blocked : inReview ? t.idle : t.border).cursor_pointer().hover((s) => s.bg(t.hover))
       .on_click((_e, ecx) => this.openPage(ecx, f))
-      .child(div().text_size(13).text_color(t.foreground).font_semibold().child(`${alert ? "⚠ " : ""}${f.title}`))
-      .child(div().text_size(11.5).text_color(t.muted).truncate().child(sub || f.slug))
-      .when(inReview, (el) => el.child(div().text_size(11.5).text_color(t.idle).child("ready for your review →")))
-      .when(f.state === "ready" && Boolean(f.held), (el) => el.child(div().text_size(11.5).text_color(t.blocked).truncate().child(`⏸ ${f.held}`)))
-      .when(tasks.length > 0, (el) => el.child(h_flex().gap(6).items_center()
-        .child(h_flex().flex_1().h(4).rounded(2).bg(t.border)
-          .child(div().h(4).rounded(2).bg(done === tasks.length ? t.idle : t.working).w(Math.max(4, Math.round((done / tasks.length) * 120)))))
-        .child(div().text_size(10.5).text_color(t.dim).child(`${done}/${tasks.length}`))));
+      .when(Boolean(f.epic), (el) => el.child(div().w(4).flex_none().bg(epicColor(t, f.epic))))
+      .child(v_flex().flex_1().min_w(0).gap(4).p(10)
+        .child(div().text_size(13).text_color(bl.hard.length ? t.muted : t.foreground).font_semibold().child(`${alert ? "⚠ " : ""}${f.title}`))
+        .child(h_flex().gap(6).min_w(0)
+          .when(Boolean(f.epic) && !this.groupByEpic, (el) => el.child(div().flex_none().text_size(11.5).text_color(epicColor(t, f.epic)).child(f.epic)))
+          .child(div().flex_1().min_w(0).text_size(11.5).text_color(t.muted).truncate().child(sub || f.slug)))
+        .when(inReview, (el) => el.child(div().text_size(11.5).text_color(t.idle).child("ready for your review →")))
+        .when(Boolean(chain), (el) => el.child(div().text_size(11.5).text_color(bl.hard.length ? t.dim : t.idle).child(chain)))
+        .when(Boolean(held), (el) => el.child(div().text_size(11.5).text_color(t.blocked).truncate().child(`⏸ ${held}`)))
+        .when(tasks.length > 0, (el) => el.child(h_flex().gap(6).items_center()
+          .child(h_flex().flex_1().h(4).rounded(2).bg(t.border)
+            .child(div().h(4).rounded(2).bg(done === tasks.length ? t.idle : t.working).w(Math.max(4, Math.round((done / tasks.length) * 120)))))
+          .child(div().text_size(10.5).text_color(t.dim).child(`${done}/${tasks.length}`)))));
+  }
+
+  // A column's features in order. Not started yet: first things first (dependency depth, then oldest); Queued in the
+  // order the dispatcher takes them. In progress and Done: newest on top, Done by when it last moved (its merge).
+  columnList(title, states, features, doneLimit) {
+    const list = features.filter((f) => states.includes(f.state));
+    if (title === "Queued") return list.sort((a, b) => (a.queued_at || "").localeCompare(b.queued_at || ""));
+    if (states.every((s) => PRE.includes(s))) {
+      const memo = {};
+      return list.sort((a, b) => depth(this.board, a, memo) - depth(this.board, b, memo) || (a.created || "").localeCompare(b.created || ""));
+    }
+    const when = (f) => (title === "Done" ? f.notes?.at(-1)?.at : null) || f.created || "";
+    list.sort((a, b) => when(b).localeCompare(when(a)));
+    return title === "Done" ? list.slice(0, doneLimit) : list;
   }
 
   boardView(t) {
     const all = Object.values(this.board.features);
     const columns = COLUMNS.map(([title, states]) => {
-      // Newest on top: by when it was added; Done by when it last moved (its merge).
-      const when = (f) => (title === "Done" ? f.notes?.at(-1)?.at : null) || f.created || "";
-      let list = all.filter((f) => states.includes(f.state)).sort((a, b) => when(b).localeCompare(when(a)));
-      if (title === "Done") list = list.slice(0, 6);
+      const list = this.columnList(title, states, all, 6);
       return v_flex().flex_1().min_w(160).h_full().gap(8).p(8).rounded(8).bg(t.chrome).id(`col-${title}`).overflow_y_scroll()
         .child(h_flex().gap(6).pb(2).child(div().text_size(11.5).font_semibold().text_color(t.muted).child(title.toUpperCase()))
           .child(div().text_size(11.5).text_color(t.dim).child(String(list.length))))
         .children(list.map((f) => this.card(f, t)));
     });
     return h_flex().flex_1().min_h(0).h_full().items_start().gap(6).p(8).children(columns);
+  }
+
+  // Grouped by epic: one swimlane per epic (by name; finished ones last), then features without one, across the columns.
+  lanesView(t) {
+    const all = Object.values(this.board.features).filter((f) => f.state !== "dropped");
+    const open = (fs) => fs.some((f) => f.state !== "done");
+    const names = [...new Set(all.filter((f) => f.epic).map((f) => f.epic))].sort();
+    const lanes = [...names.map((n) => [n, all.filter((f) => f.epic === n)]), [null, all.filter((f) => !f.epic)]]
+      .filter(([, fs]) => fs.length).sort(([, a], [, b]) => open(b) - open(a));
+    const head = h_flex().gap(6).px(8).children(COLUMNS.map(([title]) =>
+      div().flex_1().min_w(160).px(8).text_size(11.5).font_semibold().text_color(t.muted).child(title.toUpperCase())));
+    const lane = ([name, fs]) => v_flex().gap(4).px(8)
+      .child(h_flex().gap(8).items_center().px(4).pt(6)
+        .child(div().w(10).h(10).rounded(5).bg(name ? epicColor(t, name) : t.dim))
+        .child(div().text_size(13).font_semibold().text_color(name ? t.foreground : t.muted).child(name ?? "No epic"))
+        .child(div().text_size(11.5).text_color(t.dim).child(`${fs.filter((f) => f.state === "done").length}/${fs.length} done`)))
+      .child(h_flex().items_start().gap(6).children(COLUMNS.map(([title, states]) =>
+        v_flex().flex_1().min_w(160).min_h(40).gap(8).p(8).rounded(8).bg(t.chrome)
+          .children(this.columnList(title, states, fs, 3).map((f) => this.card(f, t))))));
+    return v_flex().id("lanes").flex_1().min_h(0).overflow_y_scroll().gap(10).pt(10).pb(16).child(head).children(lanes.map(lane));
   }
 
   // ---------- feature page ----------
@@ -195,6 +261,10 @@ export default class FoundryBoard extends View {
 
   header(f, t) {
     const s = this.scripts;
+    const bl = PRE.includes(f.state) ? blockers(this.board, f) : { hard: [], soft: null };
+    const mark = (st) => (st === "done" ? "✓" : st ?? "unknown");
+    const after = (f.after || []).map((x) => `${x} ${mark(this.board.features[x]?.state)}`);
+    const unblocks = Object.values(this.board.features).filter((o) => (o.after || []).includes(f.slug) && !["done", "dropped"].includes(o.state)).map((o) => o.slug);
     const agent = f.builder && this.crew[f.builder]?.terminal;
     const tab = (id, label) => div().id(`tab-${id}`).px(12).py(6).text_size(13)
       .text_color(this.tab === id ? t.foreground : t.muted).when(this.tab === id, (e) => e.border_b(2).border_color(t.accent ?? t.idle))
@@ -210,8 +280,8 @@ export default class FoundryBoard extends View {
         .when(f.state === "specced", (e) => e.child(this.btn(t, "plan", "Plan in lead", () => this.act("Plan", `${s}/crew`, ["lead", `/fy:plan ${f.slug}`]), true)))
         .when(["specced", "planning", "planned"].includes(f.state) && Object.keys(f.tasks || {}).length > 0, (e) =>
           e.child(this.btn(t, "ready", "Approve plan", () => this.markReady(f), true)))
-        .when(f.state === "ready" && (!this.autoStart || Boolean(f.held)), (e) => e.child(this.btn(t, "start",
-          f.held || this.confirmStart === f.slug ? "Start anyway" : "Start", () => this.start(f), true)))
+        .when(f.state === "ready" && !bl.hard.length && (!this.autoStart || Boolean(f.held) || Boolean(bl.soft)), (e) => e.child(this.btn(t, "start",
+          bl.soft ? `Start on top of ${bl.soft}` : f.held || this.confirmStart === f.slug ? "Start anyway" : "Start", () => this.start(f, Boolean(bl.soft)), true)))
         .when(!["done", "dropped"].includes(f.state) && !this.editing, (e) => e.child(this.btn(t, "edit", "Edit", () => this.startEditing(f))))
         .when(DELETABLE.includes(f.state) && !f.worktree && !this.editing, (e) => e.child(this.btn(t, "delete",
           this.confirmDelete === f.slug ? "Confirm: delete" : "Delete", (_e, ecx) => this.remove(ecx, f))))
@@ -231,7 +301,12 @@ export default class FoundryBoard extends View {
       .child(h_flex().px(14).pt(4).gap(8).text_size(12).text_color(t.muted)
         .child(`${f.slug} · ${f.lane}${f.branch ? ` · ${f.branch}` : ""}`)
         .when(Boolean(f.attention), (e) => e.child(div().text_color(t.blocked).child(`⚠ ${f.attention}`)))
-        .when(f.state === "ready" && Boolean(f.held), (e) => e.child(div().text_color(t.blocked).child(`⏸ ${f.held}`)))
+        .when(Boolean(f.epic), (e) => e.child(div().text_color(epicColor(t, f.epic)).child(`● ${f.epic}`)))
+        .when(after.length > 0, (e) => e.child(div().text_color(bl.hard.length ? t.blocked : t.muted)
+          .child(`⛓ after ${after.join(", ")}${bl.hard.length && PRE.includes(f.state) ? ": starts once merged" : ""}`)))
+        .when(Boolean(f.stacked_on), (e) => e.child(div().child(`on top of ${f.stacked_on}`)))
+        .when(unblocks.length > 0, (e) => e.child(div().child(`unblocks ${unblocks.join(", ")}`)))
+        .when(f.state === "ready" && Boolean(f.held) && !f.held.startsWith("after "), (e) => e.child(div().text_color(t.blocked).child(`⏸ ${f.held}`)))
         .when(Boolean(this.msg), (e) => e.child(div().text_color(t.foreground).child(this.msg))))
       .child(h_flex().px(8).pt(6)
         .child(tab("brief", "Brief"))
@@ -285,9 +360,10 @@ export default class FoundryBoard extends View {
     if (this.msg === `${f.slug} deleted`) { this.page = null; this.dirty = true; }
   }
 
-  // Start queues the feature; on a file overlap with work in progress it asks for a second click.
-  async start(f) {
-    const force = this.confirmStart === f.slug || Boolean(f.held);
+  // Start queues the feature; on a file overlap with work in progress it asks for a second click. "Start on top of X"
+  // (its predecessor is in review) is that choice already made.
+  async start(f, stack = false) {
+    const force = stack || this.confirmStart === f.slug || Boolean(f.held);
     this.confirmStart = null;
     await this.act("Start", `${this.scripts}/start`, force ? [f.slug, "--force"] : [f.slug]);
     if (!force && this.msg?.includes("Start again")) this.confirmStart = f.slug;
@@ -418,8 +494,10 @@ export default class FoundryBoard extends View {
         .when(this.hasDeploy && Boolean(this.lastDeploy) && !this.deploying, (el) => el.child(div().text_size(12).text_color(this.lastDeploy.ok ? t.dim : t.blocked)
           .child(`${this.lastDeploy.ok ? "deployed" : "deploy failed"} · ${this.lastDeploy.label} · ${this.lastDeploy.sha.slice(0, 7)}`)))
         .child(div().flex_1().min_w(0).text_size(11.5).text_color(t.dim).truncate().child(this.msg ?? this.log.at(-1) ?? ""))
+        .when(all.some((x) => x.epic), (el) => el.child(this.btn(t, "group", this.groupByEpic ? "Group: epic" : "Group: none",
+          (_e, ecx) => { this.groupByEpic = !this.groupByEpic; ecx.notify(); })))
         .when(this.hasApp, (el) => el.child(this.tryMenu({ slug: "main" }, t)))
         .when(this.hasDeploy, (el) => el.child(this.deployMenu(t))))
-      .child(this.boardView(t));
+      .child(this.groupByEpic && all.some((x) => x.epic) ? this.lanesView(t) : this.boardView(t));
   }
 }
