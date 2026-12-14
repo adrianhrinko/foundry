@@ -20,6 +20,8 @@ const COLUMNS = [
   ["Done", ["done"]],
 ];
 // States a feature can be deleted in (no code yet); the same list as scripts/board's.
+// A column never gets narrower than this: below it the board scrolls sideways instead.
+const COL_W = 210;
 const DELETABLE = ["idea", "specced", "researching", "planning", "planned", "ready"];
 // Dependencies (f.after, f.epic): the same rules as blockers()/depth() in scripts/lib/store.mjs.
 const PRE = ["idea", "specced", "researching", "planning", "planned", "ready", "queued"]; // not started yet
@@ -214,7 +216,7 @@ export default class FoundryBoard extends View {
     const bl = PRE.includes(f.state) ? blockers(this.board, f) : { hard: [], soft: null };
     const chain = bl.hard.length ? `⛓ after ${bl.hard.join(", ")}` : bl.soft ? `⛓ after ${bl.soft} (in review: can build on it)` : null;
     const held = f.state === "ready" && f.held && !f.held.startsWith("after ") ? f.held : null; // other reasons (shared files)
-    return h_flex().id(`card-${f.slug}`).w_full().items_stretch().rounded(6).bg(t.raised).overflow_hidden()
+    return h_flex().id(`card-${f.slug}`).flex_none().w_full().items_stretch().rounded(6).bg(t.raised).overflow_hidden()
       .border_1().border_color(alert ? t.blocked : inReview ? t.idle : t.border).cursor_pointer().hover((s) => s.bg(t.hover))
       .on_click((_e, ecx) => this.openPage(ecx, f))
       .when(Boolean(f.epic), (el) => el.child(div().w(4).flex_none().bg(epicColor(t, f.epic))))
@@ -250,12 +252,12 @@ export default class FoundryBoard extends View {
     const all = Object.values(this.board.features);
     const columns = COLUMNS.map(([title, states]) => {
       const list = this.columnList(title, states, all, 6);
-      return v_flex().flex_1().min_w(160).h_full().gap(8).p(8).rounded(8).bg(t.chrome).id(`col-${title}`).overflow_y_scroll()
+      return v_flex().flex_1().min_w(COL_W).h_full().gap(8).p(8).rounded(8).bg(t.chrome).id(`col-${title}`).overflow_y_scroll()
         .child(h_flex().gap(6).pb(2).child(div().text_size(11.5).font_semibold().text_color(t.muted).child(title.toUpperCase()))
           .child(div().text_size(11.5).text_color(t.dim).child(String(list.length))))
         .children(list.map((f) => this.card(f, t)));
     });
-    return h_flex().flex_1().min_h(0).h_full().items_start().gap(6).p(8).children(columns);
+    return h_flex().id("board-cols").flex_1().min_h(0).h_full().items_start().gap(6).p(8).overflow_x_scrollbar().children(columns);
   }
 
   // Grouped by epic: one swimlane per epic (by name; finished ones last), then features without one, across the columns.
@@ -266,16 +268,18 @@ export default class FoundryBoard extends View {
     const lanes = [...names.map((n) => [n, all.filter((f) => f.epic === n)]), [null, all.filter((f) => !f.epic)]]
       .filter(([, fs]) => fs.length).sort(([, a], [, b]) => open(b) - open(a));
     const head = h_flex().gap(6).px(8).children(COLUMNS.map(([title]) =>
-      div().flex_1().min_w(160).px(8).text_size(11.5).font_semibold().text_color(t.muted).child(title.toUpperCase())));
+      div().flex_1().min_w(COL_W).px(8).text_size(11.5).font_semibold().text_color(t.muted).child(title.toUpperCase())));
     const lane = ([name, fs]) => v_flex().gap(4).px(8)
       .child(h_flex().gap(8).items_center().px(4).pt(6)
         .child(div().w(10).h(10).rounded(5).bg(name ? epicColor(t, name) : t.dim))
         .child(div().text_size(13).font_semibold().text_color(name ? t.foreground : t.muted).child(name ?? "No epic"))
         .child(div().text_size(11.5).text_color(t.dim).child(`${fs.filter((f) => f.state === "done").length}/${fs.length} done`)))
       .child(h_flex().items_start().gap(6).children(COLUMNS.map(([title, states]) =>
-        v_flex().flex_1().min_w(160).min_h(40).gap(8).p(8).rounded(8).bg(t.chrome)
+        v_flex().flex_1().min_w(COL_W).min_h(40).gap(8).p(8).rounded(8).bg(t.chrome)
           .children(this.columnList(title, states, fs, 3).map((f) => this.card(f, t))))));
-    return v_flex().id("lanes").flex_1().min_h(0).overflow_y_scroll().gap(10).pt(10).pb(16).child(head).children(lanes.map(lane));
+    // Scrolls both ways; the inner width keeps every column at least COL_W wide.
+    return div().id("lanes").flex_1().min_h(0).overflow_scrollbar()
+      .child(v_flex().min_w(COLUMNS.length * (COL_W + 6) + 16).gap(10).pt(10).pb(16).child(head).children(lanes.map(lane)));
   }
 
   // ---------- dependency graph ----------
@@ -347,7 +351,7 @@ export default class FoundryBoard extends View {
       .text_color(this.tab === id ? t.foreground : t.muted).when(this.tab === id, (e) => e.border_b(2).border_color(t.accent ?? t.idle))
       .cursor_pointer().on_click((_e, ecx) => { this.tab = id; ecx.notify(); }).child(label);
     return v_flex().flex_none().border_b(1).border_color(t.border)
-      .child(h_flex().px(14).pt(10).gap(10).items_center()
+      .child(h_flex().px(14).pt(10).gap(10).items_center().flex_wrap()
         .child(this.btn(t, "back", "← Board", (_e, ecx) => { this.stopEditing(); this.page = null; this.msg = null; ecx.notify(); }))
         .child(div().text_size(17).font_semibold().text_color(t.foreground).truncate().child(f.title))
         .child(div().px(8).py(2).rounded(10).text_size(11.5).bg(f.state === "review" ? t.idle : f.state === "needs-you" ? t.blocked : t.raised)
@@ -375,7 +379,7 @@ export default class FoundryBoard extends View {
         .when(Boolean(f.worktree), (e) => e.child(this.tryMenu(f, t)))
         .when(Boolean(f.worktree), (e) => e.child(this.btn(t, "editor", "Editor", () => this.act("Editor", `${s}/review`, [f.slug, "--editor"]))))
         .when(Boolean(agent), (e) => e.child(this.btn(t, "focus", "Builder", () => run("agent.focus", { terminal: agent })))))
-      .child(h_flex().px(14).pt(4).gap(8).text_size(12).text_color(t.muted)
+      .child(h_flex().px(14).pt(4).gap(8).flex_wrap().text_size(12).text_color(t.muted)
         .child(`${f.slug} · ${f.lane}${f.branch ? ` · ${f.branch}` : ""}`)
         .when(Boolean(f.attention), (e) => e.child(div().text_color(t.blocked).child(`⚠ ${f.attention}`)))
         .when(Boolean(f.epic), (e) => e.child(div().text_color(epicColor(t, f.epic)).child(`● ${f.epic}`)))
@@ -560,7 +564,7 @@ export default class FoundryBoard extends View {
     if (f) return v_flex().size_full().bg(t.background ?? t.chrome).child(this.pageView(f, t));
     const all = Object.values(this.board.features);
     return v_flex().size_full().bg(t.background ?? t.chrome)
-      .child(h_flex().flex_none().px(14).py(9).gap(10).items_center().border_b(1).border_color(t.border)
+      .child(h_flex().flex_none().px(14).py(9).gap(10).items_center().flex_wrap().border_b(1).border_color(t.border)
         .child(h_flex().rounded(6).border_1().border_color(t.border).overflow_hidden().children([["board", "Board"], ["graph", "Graph"]].map(([id, label]) =>
           div().id(`view-${id}`).px(12).py(5).text_size(12.5).cursor_pointer().bg(this.view === id ? t.selected ?? t.hover : t.raised)
             .text_color(this.view === id ? t.foreground : t.muted).hover((h) => h.bg(t.hover))
