@@ -44,7 +44,9 @@ you can start on top of it (Start anyway / `/fy:run` asks); its branch grows fro
 merges after it. `board next` (also in `/fy:status`) lists what can move now, first things first, and what waits.
 On the board, columns before work starts are in that order too (Queued: the order the crew takes them); a card that
 can't start yet says `⛓ after …`, and each epic has its own colour (stripe and name). **Group: epic** in the header
-shows one swimlane per epic.
+shows one swimlane per epic. **Graph** (next to Board) draws the dependencies: one column per step, arrows from
+what comes first (dashed once merged), click a feature to open it; done ones on request, features without links listed
+below it.
 
 Two human gates, both yours: **what to build** (contract or spec + plan) and **what was built** (review + merge).
 The second one can be automated per project or feature with the merge policy (see Settings).

@@ -1,8 +1,8 @@
 // foundry board: kanban of ~/.foundry/<project>/board.json, live; click a ticket for its full page
-// (Brief · Tasks · Overview · Activity). Review happens in herdr-annotator (Review button → its tab in the feature's space).
+// (Brief · Tasks · Overview · Activity); Graph shows the dependencies between features. Review happens in herdr-annotator (Review button → its tab in the feature's space).
 // Opened by /fy:board:
 //   herdr-app do tab.new --name board --mod foundry-board --props '{"project":"<p>","scripts":"<plugin>/scripts","repo":"<repo>"}'
-import { View, div } from "gpui-kit";
+import { View, div, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, TextView, Editor, EditorState, Popover } from "gpui-base";
 import { props, readTextFile, writeTextFile, watchFolder, exec, run, theme, home, settings } from "herdr";
 
@@ -47,6 +47,39 @@ const epicColor = (t, name) => {
   for (const c of name) h = (h * 31 + c.charCodeAt(0)) | 0;
   return t[EPIC_COLORS[Math.abs(h) % EPIC_COLORS.length]] ?? t.accent;
 };
+
+// The dependency graph's layout: features linked by `after` (either way), one column per layer (a feature sits one
+// column right of its rightmost predecessor; one without predecessors, just left of its first successor), each column ordered by where its predecessors sit (fewer crossings),
+// then epic, then age. Features with no links at all are left out (listed under the graph). Done ones only on request.
+const NODE_W = 210, NODE_H = 66, GAP_X = 90, GAP_Y = 18, PAD = 24;
+function graphLayout(b, showDone) {
+  const shown = Object.values(b.features).filter((f) => f.state !== "dropped" && (showDone || f.state !== "done"));
+  const by = Object.fromEntries(shown.map((f) => [f.slug, f]));
+  const preds = (f) => (f.after || []).filter((s) => by[s]);
+  const linked = new Set();
+  for (const f of shown) for (const p of preds(f)) { linked.add(f.slug); linked.add(p); }
+  const layer = {};
+  const layerOf = (f) => (f.slug in layer ? layer[f.slug] : (layer[f.slug] = preds(f).length ? 1 + Math.max(...preds(f).map((s) => layerOf(by[s]))) : 0));
+  const nodes = shown.filter((f) => linked.has(f.slug));
+  nodes.forEach(layerOf);
+  // A feature nothing comes before sits just left of its first successor, so its arrows don't cross other columns.
+  for (const f of nodes.filter((x) => !preds(x).length)) {
+    const next = nodes.filter((o) => preds(o).includes(f.slug)).map((o) => layer[o.slug]);
+    if (next.length) layer[f.slug] = Math.min(...next) - 1;
+  }
+  const cols = [];
+  for (const f of nodes) (cols[layerOf(f)] ||= []).push(f);
+  const pos = {};
+  cols.forEach((col, x) => {
+    const bary = (f) => { const ys = preds(f).map((s) => pos[s]?.row ?? 0); return ys.length ? ys.reduce((a, c) => a + c, 0) / ys.length : 0; };
+    col.sort((a, c) => bary(a) - bary(c) || (a.epic || "~").localeCompare(c.epic || "~") || (a.created || "").localeCompare(c.created || ""));
+    col.forEach((f, row) => { pos[f.slug] = { row, x: PAD + x * (NODE_W + GAP_X), y: PAD + row * (NODE_H + GAP_Y) }; });
+  });
+  const edges = nodes.flatMap((f) => preds(f).map((s) => ({ from: s, to: f.slug, met: by[s].state === "done" })));
+  const rows = Math.max(0, ...cols.map((c) => c.length));
+  return { nodes, pos, edges, loose: shown.filter((f) => !linked.has(f.slug)),
+    w: PAD * 2 + cols.length * NODE_W + Math.max(0, cols.length - 1) * GAP_X, h: PAD * 2 + rows * NODE_H + Math.max(0, rows - 1) * GAP_Y };
+}
 const parse = (text, fallback) => { try { return text ? JSON.parse(text) : fallback; } catch { return fallback; } };
 export default class FoundryBoard extends View {
   init(_props, cx) {
@@ -56,7 +89,7 @@ export default class FoundryBoard extends View {
     this.repo = p.repo;
     this.dir = `${home()}/.foundry/${p.project}`;
     this.board = null; this.crew = {}; this.log = []; this.msg = null; this.confirmMerge = null; this.tryPick = null; this.targets = [];
-    this.page = null; this.groupByEpic = false; this.tab = "brief"; this.summary = ""; this.spec = ""; this.editing = null;
+    this.page = null; this.view = "board"; this.showDone = false; this.groupByEpic = false; this.tab = "brief"; this.summary = ""; this.spec = ""; this.editing = null;
     this.reload(cx);
     // Redraws after clicks and background actions: handlers set flags, this loop (a live context) applies them.
     this.needReload = false; this.dirty = false;
@@ -246,6 +279,53 @@ export default class FoundryBoard extends View {
         v_flex().flex_1().min_w(160).min_h(40).gap(8).p(8).rounded(8).bg(t.chrome)
           .children(this.columnList(title, states, fs, 3).map((f) => this.card(f, t))))));
     return v_flex().id("lanes").flex_1().min_h(0).overflow_y_scroll().gap(10).pt(10).pb(16).child(head).children(lanes.map(lane));
+  }
+
+  // ---------- dependency graph ----------
+  graphNode(f, t, p) {
+    const bl = PRE.includes(f.state) ? blockers(this.board, f) : { hard: [], soft: null };
+    const color = { done: t.idle, review: t.idle, building: t.working, queued: t.working, "needs-you": t.blocked }[f.state]
+      ?? (bl.hard.length ? t.dim : t.foreground);
+    return h_flex().id(`node-${f.slug}`).absolute().left(p.x).top(p.y).w(NODE_W).h(NODE_H).items_stretch().rounded(6).overflow_hidden()
+      .bg(t.raised).border_1().border_color(f.state === "needs-you" ? t.blocked : f.state === "review" ? t.idle : t.border)
+      .cursor_pointer().hover((h) => h.bg(t.hover)).on_click((_e, ecx) => this.openPage(ecx, f))
+      .when(Boolean(f.epic), (el) => el.child(div().w(4).flex_none().bg(epicColor(t, f.epic))))
+      .child(v_flex().flex_1().min_w(0).px(10).py(8).gap(3)
+        .child(div().text_size(12.5).font_semibold().truncate().text_color(bl.hard.length || f.state === "done" ? t.muted : t.foreground).child(f.title))
+        .child(h_flex().gap(6).min_w(0)
+          .child(div().flex_none().text_size(11).text_color(color)
+            .child(f.state === "review" ? "in review" : bl.hard.length ? `${f.state} · waits` : bl.soft ? `${f.state} · can stack` : f.state))
+          .when(Boolean(f.epic), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(epicColor(t, f.epic)).child(f.epic)))));
+  }
+
+  // Arrows from each feature to the ones that come after it: solid while it still blocks them, dashed once merged.
+  graphEdges(g, t) {
+    const open = PathBuilder.stroke(1.5), met = PathBuilder.stroke(1.2).dash_array([4, 4]), heads = PathBuilder.fill();
+    const any = [false, false], headed = new Set(); // one head per target: overlapping triangles cancel out when filled
+    for (const e of g.edges) {
+      const a = g.pos[e.from], c = g.pos[e.to];
+      const x1 = a.x + NODE_W, y1 = a.y + NODE_H / 2, x2 = c.x - 7, y2 = c.y + NODE_H / 2, mid = (x1 + x2) / 2;
+      (e.met ? met : open).move_to(x1, y1).cubic_bezier_to(x2, y2, mid, y1, mid, y2);
+      any[e.met ? 1 : 0] = true;
+      if (!headed.has(e.to)) heads.add_polygon([[c.x, y2], [x2, y2 - 4.5], [x2, y2 + 4.5]], true);
+      headed.add(e.to);
+    }
+    const layer = (b, color) => globalThis.window.paint_path(b.build(), color).absolute().top(0).left(0).size_full();
+    return [any[0] && layer(open, t.muted), any[1] && layer(met, t.dim), g.edges.length && layer(heads, t.muted)].filter(Boolean);
+  }
+
+  graphView(t) {
+    const g = graphLayout(this.board, this.showDone);
+    const loose = g.loose.length ? `No dependencies (${g.loose.length}): ${g.loose.map((f) => f.slug).join(", ")}` : null;
+    if (!g.nodes.length) return v_flex().flex_1().p(24).gap(8)
+      .child(div().text_size(13.5).text_color(t.muted).child(`No dependencies between ${this.showDone ? "" : "open "}features yet. Ask the lead ("X needs Y first"), or: board feature set <slug> after=<slug>`))
+      .when(Boolean(loose), (e) => e.child(div().text_size(12).text_color(t.dim).child(loose)));
+    return v_flex().flex_1().min_h(0)
+      .child(div().id("graph").flex_1().min_h(0).overflow_scrollbar()
+        .child(div().relative().w(g.w).h(g.h)
+          .children(this.graphEdges(g, t))
+          .children(g.nodes.map((f) => this.graphNode(f, t, g.pos[f.slug])))))
+      .when(Boolean(loose), (e) => e.child(div().flex_none().px(14).py(8).border_t(1).border_color(t.border).text_size(12).text_color(t.dim).child(loose)));
   }
 
   // ---------- feature page ----------
@@ -494,10 +574,16 @@ export default class FoundryBoard extends View {
         .when(this.hasDeploy && Boolean(this.lastDeploy) && !this.deploying, (el) => el.child(div().text_size(12).text_color(this.lastDeploy.ok ? t.dim : t.blocked)
           .child(`${this.lastDeploy.ok ? "deployed" : "deploy failed"} · ${this.lastDeploy.label} · ${this.lastDeploy.sha.slice(0, 7)}`)))
         .child(div().flex_1().min_w(0).text_size(11.5).text_color(t.dim).truncate().child(this.msg ?? this.log.at(-1) ?? ""))
-        .when(all.some((x) => x.epic), (el) => el.child(this.btn(t, "group", this.groupByEpic ? "Group: epic" : "Group: none",
+        .when(this.view === "board" && all.some((x) => x.epic), (el) => el.child(this.btn(t, "group", this.groupByEpic ? "Group: epic" : "Group: none",
           (_e, ecx) => { this.groupByEpic = !this.groupByEpic; ecx.notify(); })))
+        .when(this.view === "graph", (el) => el.child(this.btn(t, "show-done", this.showDone ? "Done: shown" : "Done: hidden",
+          (_e, ecx) => { this.showDone = !this.showDone; ecx.notify(); })))
+        .child(h_flex().rounded(6).border_1().border_color(t.border).overflow_hidden().children([["board", "Board"], ["graph", "Graph"]].map(([id, label]) =>
+          div().id(`view-${id}`).px(12).py(5).text_size(12.5).cursor_pointer().bg(this.view === id ? t.selected ?? t.hover : t.raised)
+            .text_color(this.view === id ? t.foreground : t.muted).hover((h) => h.bg(t.hover))
+            .on_click((_e, ecx) => { this.view = id; ecx.notify(); }).child(label))))
         .when(this.hasApp, (el) => el.child(this.tryMenu({ slug: "main" }, t)))
         .when(this.hasDeploy, (el) => el.child(this.deployMenu(t))))
-      .child(this.groupByEpic && all.some((x) => x.epic) ? this.lanesView(t) : this.boardView(t));
+      .child(this.view === "graph" ? this.graphView(t) : this.groupByEpic && all.some((x) => x.epic) ? this.lanesView(t) : this.boardView(t));
   }
 }
