@@ -88,7 +88,7 @@ export default class FoundryBoard extends View {
     this.scripts = p.scripts;
     this.repo = p.repo;
     this.dir = `${home()}/.foundry/${p.project}`;
-    this.board = null; this.crew = {}; this.log = []; this.msg = null; this.confirmMerge = null; this.tryPick = null; this.targets = [];
+    this.board = null; this.crew = {}; this.msg = null; this.confirmMerge = null; this.tryPick = null; this.targets = [];
     this.page = null; this.view = "board"; this.showDone = false; this.groupByEpic = false; this.tab = "brief"; this.summary = ""; this.spec = ""; this.editing = null;
     this.reload(cx);
     // Redraws after clicks and background actions: handlers set flags, this loop (a live context) applies them.
@@ -114,9 +114,6 @@ export default class FoundryBoard extends View {
     this.hasApp = /^\s*\[app[\].]/m.test(toml) || /^\s*run_app\s*=/m.test(toml);
     this.hasDeploy = /^\s*\[deploy[\].]/m.test(toml);
     this.deploying = parse(await readTextFile(`${this.dir}/deploy.json`), null);
-    this.lastDeploy = parse(((await readTextFile(`${this.dir}/deploys.jsonl`)) ?? "").trim().split("\n").at(-1), null);
-    const log = (await readTextFile(`${this.dir}/dispatch.log`)) ?? "";
-    this.log = log.trim().split("\n").slice(-4).map((l) => l.replace(/^\S+ /, ""));
     if (this.page) {
       this.summary = (await readTextFile(`${this.dir}/features/${this.page}/runs/summary.md`)) ?? "";
       this.spec = (await readTextFile(`${this.dir}/features/${this.page}/spec.md`)) ?? "";
@@ -562,26 +559,17 @@ export default class FoundryBoard extends View {
     const f = this.page && this.board.features[this.page];
     if (f) return v_flex().size_full().bg(t.background ?? t.chrome).child(this.pageView(f, t));
     const all = Object.values(this.board.features);
-    const needs = all.filter((x) => x.state === "needs-you").length + Object.keys(this.board.attention || {}).length;
     return v_flex().size_full().bg(t.background ?? t.chrome)
-      .child(h_flex().flex_none().px(14).py(9).gap(14).items_center().border_b(1).border_color(t.border)
-        .child(div().text_size(14).font_semibold().text_color(t.foreground).child(`foundry · ${this.project}`))
-        .child(div().text_size(12).text_color(needs ? t.blocked : t.muted).child(needs ? `⚠ ${needs} need${needs === 1 ? "s" : ""} you` : "nothing needs you"))
-        .when(Object.values(this.board.attention || {}).includes("blocked"), (el) => el.child(div().text_size(12).text_color(t.blocked)
-          .child(`${Object.keys(this.board.attention).filter((a) => this.board.attention[a] === "blocked").join(", ")} asking you (its tab)`)))
-        .child(div().text_size(12).text_color(t.dim).child(this.crew.dispatcher ? "dispatcher on" : "dispatcher off"))
-        .when(Boolean(this.app), (el) => el.child(div().text_size(12).text_color(t.working).child(`app · ${this.app.slug}${this.app.target ? ` · ${this.app.label}` : ""} running`)))
-        .when(this.hasDeploy && Boolean(this.lastDeploy) && !this.deploying, (el) => el.child(div().text_size(12).text_color(this.lastDeploy.ok ? t.dim : t.blocked)
-          .child(`${this.lastDeploy.ok ? "deployed" : "deploy failed"} · ${this.lastDeploy.label} · ${this.lastDeploy.sha.slice(0, 7)}`)))
-        .child(div().flex_1().min_w(0).text_size(11.5).text_color(t.dim).truncate().child(this.msg ?? this.log.at(-1) ?? ""))
-        .when(this.view === "board" && all.some((x) => x.epic), (el) => el.child(this.btn(t, "group", this.groupByEpic ? "Group: epic" : "Group: none",
-          (_e, ecx) => { this.groupByEpic = !this.groupByEpic; ecx.notify(); })))
-        .when(this.view === "graph", (el) => el.child(this.btn(t, "show-done", this.showDone ? "Done: shown" : "Done: hidden",
-          (_e, ecx) => { this.showDone = !this.showDone; ecx.notify(); })))
+      .child(h_flex().flex_none().px(14).py(9).gap(10).items_center().border_b(1).border_color(t.border)
         .child(h_flex().rounded(6).border_1().border_color(t.border).overflow_hidden().children([["board", "Board"], ["graph", "Graph"]].map(([id, label]) =>
           div().id(`view-${id}`).px(12).py(5).text_size(12.5).cursor_pointer().bg(this.view === id ? t.selected ?? t.hover : t.raised)
             .text_color(this.view === id ? t.foreground : t.muted).hover((h) => h.bg(t.hover))
             .on_click((_e, ecx) => { this.view = id; ecx.notify(); }).child(label))))
+        .child(div().flex_1())
+        .when(this.view === "board" && all.some((x) => x.epic), (el) => el.child(this.btn(t, "group", this.groupByEpic ? "Group: epic" : "Group: none",
+          (_e, ecx) => { this.groupByEpic = !this.groupByEpic; ecx.notify(); })))
+        .when(this.view === "graph", (el) => el.child(this.btn(t, "show-done", this.showDone ? "Done: shown" : "Done: hidden",
+          (_e, ecx) => { this.showDone = !this.showDone; ecx.notify(); })))
         .when(this.hasApp, (el) => el.child(this.tryMenu({ slug: "main" }, t)))
         .when(this.hasDeploy, (el) => el.child(this.deployMenu(t))))
       .child(this.view === "graph" ? this.graphView(t) : this.groupByEpic && all.some((x) => x.epic) ? this.lanesView(t) : this.boardView(t));
