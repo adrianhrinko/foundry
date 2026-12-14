@@ -20,8 +20,9 @@ const COLUMNS = [
   ["Done", ["done"]],
 ];
 // States a feature can be deleted in (no code yet); the same list as scripts/board's.
-// A column never gets narrower than this: below it the board scrolls sideways instead.
-const COL_W = 210;
+// Columns share the width equally while it lasts; when it gets tight, empty ones give theirs up first (down to a
+// sliver), and a column with cards keeps at least CARD_COL_W.
+const CARD_COL_W = 150, EMPTY_COL_W = 36;
 const DELETABLE = ["idea", "specced", "researching", "planning", "planned", "ready"];
 // Dependencies (f.after, f.epic): the same rules as blockers()/depth() in scripts/lib/store.mjs.
 const PRE = ["idea", "specced", "researching", "planning", "planned", "ready", "queued"]; // not started yet
@@ -216,12 +217,12 @@ export default class FoundryBoard extends View {
     const bl = PRE.includes(f.state) ? blockers(this.board, f) : { hard: [], soft: null };
     const chain = bl.hard.length ? `⛓ after ${bl.hard.join(", ")}` : bl.soft ? `⛓ after ${bl.soft} (in review: can build on it)` : null;
     const held = f.state === "ready" && f.held && !f.held.startsWith("after ") ? f.held : null; // other reasons (shared files)
-    return h_flex().id(`card-${f.slug}`).flex_none().w_full().items_stretch().rounded(6).bg(t.raised).overflow_hidden()
+    return h_flex().id(`card-${f.slug}`).flex_none().w_full().min_w(0).items_stretch().rounded(6).bg(t.raised).overflow_hidden()
       .border_1().border_color(alert ? t.blocked : inReview ? t.idle : t.border).cursor_pointer().hover((s) => s.bg(t.hover))
       .on_click((_e, ecx) => this.openPage(ecx, f))
       .when(Boolean(f.epic), (el) => el.child(div().w(4).flex_none().bg(epicColor(t, f.epic))))
-      .child(v_flex().flex_1().min_w(0).gap(4).p(10)
-        .child(div().text_size(13).text_color(bl.hard.length ? t.muted : t.foreground).font_semibold().child(`${alert ? "⚠ " : ""}${f.title}`))
+      .child(v_flex().flex_1().min_w(0).gap(3).px(8).py(7)
+        .child(div().text_size(12.5).text_color(bl.hard.length ? t.muted : t.foreground).font_semibold().child(`${alert ? "⚠ " : ""}${f.title}`))
         .child(h_flex().gap(6).min_w(0)
           .when(Boolean(f.epic) && !this.groupByEpic, (el) => el.child(div().flex_none().text_size(11.5).text_color(epicColor(t, f.epic)).child(f.epic)))
           .child(div().flex_1().min_w(0).text_size(11.5).text_color(t.muted).truncate().child(sub || f.slug)))
@@ -230,7 +231,7 @@ export default class FoundryBoard extends View {
         .when(Boolean(held), (el) => el.child(div().text_size(11.5).text_color(t.blocked).truncate().child(`⏸ ${held}`)))
         .when(tasks.length > 0, (el) => el.child(h_flex().gap(6).items_center()
           .child(h_flex().flex_1().h(4).rounded(2).bg(t.border)
-            .child(div().h(4).rounded(2).bg(done === tasks.length ? t.idle : t.working).w(Math.max(4, Math.round((done / tasks.length) * 120)))))
+            .child(div().h(4).rounded(2).bg(done === tasks.length ? t.idle : t.working).w(`${Math.max(3, Math.round((done / tasks.length) * 100))}%`)))
           .child(div().text_size(10.5).text_color(t.dim).child(`${done}/${tasks.length}`)))));
   }
 
@@ -248,16 +249,23 @@ export default class FoundryBoard extends View {
     return title === "Done" ? list.slice(0, doneLimit) : list;
   }
 
+  // Emptiness is per board (not per swimlane), so the lanes' columns line up.
+  colWidth(el, states) {
+    const empty = !Object.values(this.board.features).some((f) => states.includes(f.state));
+    return el.flex_1().min_w(empty ? EMPTY_COL_W : CARD_COL_W);
+  }
+
   boardView(t) {
     const all = Object.values(this.board.features);
     const columns = COLUMNS.map(([title, states]) => {
       const list = this.columnList(title, states, all, 6);
-      return v_flex().flex_1().min_w(COL_W).h_full().gap(8).p(8).rounded(8).bg(t.chrome).id(`col-${title}`).overflow_y_scroll()
-        .child(h_flex().gap(6).pb(2).child(div().text_size(11.5).font_semibold().text_color(t.muted).child(title.toUpperCase()))
+      return this.colWidth(v_flex(), states).h_full().gap(6).p(6).rounded(8).bg(t.chrome).id(`col-${title}`).overflow_y_scroll()
+        .child(h_flex().gap(6).pb(2).min_w(0).child(div().min_w(0).truncate().text_size(11.5).font_semibold().text_color(t.muted).child(title.toUpperCase()))
           .child(div().text_size(11.5).text_color(t.dim).child(String(list.length))))
         .children(list.map((f) => this.card(f, t)));
     });
-    return h_flex().id("board-cols").flex_1().min_h(0).h_full().items_start().gap(6).p(8).overflow_x_scrollbar().children(columns);
+    // Columns share the panel's width and may get narrow (cards wrap), so the whole board fits in a small pane.
+    return h_flex().flex_1().min_h(0).h_full().items_start().gap(4).p(6).children(columns);
   }
 
   // Grouped by epic: one swimlane per epic (by name; finished ones last), then features without one, across the columns.
@@ -267,19 +275,17 @@ export default class FoundryBoard extends View {
     const names = [...new Set(all.filter((f) => f.epic).map((f) => f.epic))].sort();
     const lanes = [...names.map((n) => [n, all.filter((f) => f.epic === n)]), [null, all.filter((f) => !f.epic)]]
       .filter(([, fs]) => fs.length).sort(([, a], [, b]) => open(b) - open(a));
-    const head = h_flex().gap(6).px(8).children(COLUMNS.map(([title]) =>
-      div().flex_1().min_w(COL_W).px(8).text_size(11.5).font_semibold().text_color(t.muted).child(title.toUpperCase())));
-    const lane = ([name, fs]) => v_flex().gap(4).px(8)
+    const head = h_flex().gap(4).px(6).children(COLUMNS.map(([title, states]) =>
+      this.colWidth(div(), states).truncate().px(6).text_size(11.5).font_semibold().text_color(t.muted).child(title.toUpperCase())));
+    const lane = ([name, fs]) => v_flex().gap(4).px(6)
       .child(h_flex().gap(8).items_center().px(4).pt(6)
         .child(div().w(10).h(10).rounded(5).bg(name ? epicColor(t, name) : t.dim))
         .child(div().text_size(13).font_semibold().text_color(name ? t.foreground : t.muted).child(name ?? "No epic"))
         .child(div().text_size(11.5).text_color(t.dim).child(`${fs.filter((f) => f.state === "done").length}/${fs.length} done`)))
-      .child(h_flex().items_start().gap(6).children(COLUMNS.map(([title, states]) =>
-        v_flex().flex_1().min_w(COL_W).min_h(40).gap(8).p(8).rounded(8).bg(t.chrome)
+      .child(h_flex().items_start().gap(4).children(COLUMNS.map(([title, states]) =>
+        this.colWidth(v_flex(), states).min_h(40).gap(6).p(6).rounded(8).bg(t.chrome)
           .children(this.columnList(title, states, fs, 3).map((f) => this.card(f, t))))));
-    // Scrolls both ways; the inner width keeps every column at least COL_W wide.
-    return div().id("lanes").flex_1().min_h(0).overflow_scrollbar()
-      .child(v_flex().min_w(COLUMNS.length * (COL_W + 6) + 16).gap(10).pt(10).pb(16).child(head).children(lanes.map(lane)));
+    return v_flex().id("lanes").flex_1().min_h(0).overflow_y_scroll().gap(10).pt(10).pb(16).child(head).children(lanes.map(lane));
   }
 
   // ---------- dependency graph ----------
