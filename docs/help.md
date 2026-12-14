@@ -37,6 +37,12 @@ a crew of Claude agents in Herdr builds, checks and reviews it in between.
        next queued feature starts · lessons → learnings.md (if it needed fixes) · /fy:undo to revert
 ```
 
+**Order.** A feature can come after others (`after`) and belong to an epic (`epic`, just a name); the lead proposes
+both when you add or spec it (`board feature set <slug> after=a,b epic=<name>`). Spec and plan may run ahead, but a
+feature only **starts** once every predecessor is merged. One exception: if the only open predecessor is in review,
+you can start on top of it (Start anyway / `/fy:run` asks); its branch grows from that one, picks up its fixes, and
+merges after it. `board next` (also in `/fy:status`) lists what can move now, first things first, and what waits.
+
 Two human gates, both yours: **what to build** (contract or spec + plan) and **what was built** (review + merge).
 The second one can be automated per project or feature with the merge policy (see Settings).
 
@@ -53,7 +59,7 @@ ask for one in words and the lead gives you the command.
 | `/fy:setup` | Once per repo: detects your stack, writes `.foundry.toml`, offers herdr-annotator, starts the crew. |
 | `/fy:up` | Starts what's missing: the dispatcher, and the agents features in progress need; opens the board; names your tab `lead`. Running it again changes nothing. |
 | `/fy:down` | Stops the crew (asks first if features are in progress). Worktrees and the board stay. |
-| `/fy:status` | Board, crew and the last dispatcher lines, in a few lines. |
+| `/fy:status` | Board, what can move next (in dependency order), crew and the last dispatcher lines, in a few lines. |
 | `/fy:config [key [value]]` | Shows or changes a setting in `.foundry.toml` (e.g. `merge.auto quick`). |
 | **Prepare** | |
 | `/fy:new [--quick] [--auto-merge] <idea>` | Adds an idea to the backlog. `--quick`: agree a one-task contract now, ready at once. |
@@ -61,7 +67,7 @@ ask for one in words and the lead gives you the command.
 | `/fy:research <slug>` | The researcher runs a tech spike before planning: tries the real external APIs, dependencies and platform limits, and reports go / caveats / blocked. You decide on blockers (spec change, plan anyway, drop). `/fy:plan` runs it by itself when the spec depends on something untried. |
 | `/fy:plan <slug>` | The architect asks about open decisions, splits the spec into vertical slices (each with its spec criteria and checks); you approve or edit; the feature is ready. |
 | **Run** | |
-| `/fy:run <slug>… [--auto-merge \| --review]` | Queues ready features (warns about file overlaps). Needed only with `auto_start = false`, or to start a held feature anyway. |
+| `/fy:run <slug>… [--auto-merge \| --review]` | Queues ready features (refuses while a predecessor isn't merged; asks to build on one in review; warns about file overlaps). Needed only with `auto_start = false`, or to start a held feature anyway. |
 | `/fy:go <change>` | Shortcut: triage → new (+ spec + plan if needed) → run. |
 | **Review and merge** | |
 | `/fy:review <slug> [--editor]` | Summary in chat + the annotator review tab in the feature's space (or the worktree in your editor). |

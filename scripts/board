@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // foundry board: ~/.foundry/<project>/board.json. The only writer of board state (with the dispatcher).
 //   board init
-//   board feature add <slug> --title T [--lane quick|standard|full] [--state S]
-//   board feature set <slug> key=value...   (title lane state branch pr worktree builder phase round queued_at verify_sha)
+//   board feature add <slug> --title T [--lane quick|standard|full] [--state S] [--after a,b] [--epic NAME]
+//   board feature set <slug> key=value...   (title lane state branch pr worktree builder phase round queued_at verify_sha
+//                                            after=a,b (predecessors; empty clears) epic=NAME stacked_on)
+//                                            state=queued refuses while predecessors aren't merged: use start
 //   board feature get <slug>
 //   board feature rm <slug>                 delete it and its files; only before it is queued (no code yet)
 //   board task add <slug> <id> --title T [--state S] [--contract JSON]
@@ -14,6 +16,7 @@
 //   board report <line> [--from agent]              crew report → inbox for the dispatcher
 //   board waves <slug>                              parallel waves from depends_on (rejects cycles)
 //   board plan <slug>                               write plan.md (waves, task index) and tasks/<id>.md, print plan.md's path
+//   board next                                      what can move now, first things first; what waits for what
 //   board show [slug]
 //   board path [slug]
 // Global: --project NAME (default: main repo of cwd). FOUNDRY_HOME overrides ~/.foundry.
@@ -23,6 +26,7 @@ import { fail, mainRepo, runMain } from './lib/common.mjs';
 import {
   FEATURE_STATES, TASK_STATES, FEATURE_KEYS, TASK_KEYS, boardFile, projectDir, featureDir, newBoard, newFeature, newTask,
   readBoard, writeBoard, withBoard, feature, task, assign, waves, writePlan, appendInbox,
+  blockers, blockerText, checkDeps, depth, successors,
 } from './lib/store.mjs';
 
 function parse(argv) {
@@ -39,15 +43,36 @@ const DELETABLE = ['idea', 'specced', 'researching', 'planning', 'planned', 'rea
 
 const ICON = { done: '✓', building: '⟳', checking: '⟳', fixing: '↺', review: '⧗', 'needs-you': '⚠', disputed: '⚠', escalated: '⚠' };
 
-function showFeature(f) {
+function showFeature(f, b) {
   const tasks = Object.entries(f.tasks);
   const done = tasks.filter(([, t]) => t.state === 'done').length;
   const head = [f.slug, f.lane, f.state + (f.phase && f.state === 'building' ? `/${f.phase}` : ''), f.builder, tasks.length && `${done}/${tasks.length}`].filter(Boolean);
   const lines = [`${head.join(' · ')}  ${f.title}`];
+  const deps = [f.epic && `epic ${f.epic}`, f.after?.length && `after ${f.after.map((s) => `${s} ${ICON[b.features[s]?.state] || '·'}`).join(', ')}`,
+    f.stacked_on && `on ${f.stacked_on}`].filter(Boolean);
+  if (deps.length) lines.push(`  ${deps.join(' · ')}`);
   if (tasks.length) lines.push('  ' + tasks.map(([id, t]) => `${id} ${ICON[t.state] || '·'}${t.state === 'done' ? '' : ` ${t.state}`}${t.round ? ` r${t.round}` : ''}`).join('  '));
   const last = f.notes.at(-1);
   if (last) lines.push(`  last: [${last.from}] ${last.text}`.slice(0, 160));
   return lines.join('\n');
+}
+
+// Not started yet, in dependency order (then oldest first): what can move now with its next step, and what waits.
+const STEP = { idea: 'spec', specced: 'plan', researching: 'researching', planning: 'planning', planned: 'approve the plan', ready: 'start' };
+function nextText(b) {
+  const memo = {};
+  const todo = Object.values(b.features).filter((f) => f.state in STEP)
+    .sort((x, y) => depth(b, x, memo) - depth(b, y, memo) || (x.created || '').localeCompare(y.created || ''));
+  const line = (f, extra) => `  ${f.slug} · ${f.state}${f.epic ? ` · ${f.epic}` : ''} → ${extra}`;
+  const now = [], waits = [];
+  for (const f of todo) {
+    const bl = blockers(b, f);
+    // Spec and plan may run ahead of the order; only starting waits.
+    if (bl.hard.length) waits.push(line(f, `${f.state === 'ready' ? '' : `${STEP[f.state]} ahead if you like; `}starts ${blockerText(bl)}`));
+    else if (bl.soft && f.state === 'ready') now.push(line(f, `start on top of ${bl.soft} (in review), or wait for its merge`));
+    else now.push(line(f, STEP[f.state]));
+  }
+  return [now.length ? 'can move now:' : 'nothing can move now', ...now, ...(waits.length ? ['waiting:', ...waits] : [])].join('\n');
 }
 
 runMain(() => {
@@ -69,13 +94,25 @@ runMain(() => {
         if (!opt.title) fail('--title required');
         const f = newFeature(slug, opt.title, opt.lane, opt.state);
         if (f.state === 'ready') f.ready_since = now();
-        withBoard(project, (b) => { if (b.features[slug]) fail(`feature ${slug} exists`); b.features[slug] = f; });
+        if (opt.after) assign(f, [`after=${opt.after}`], FEATURE_KEYS, FEATURE_STATES);
+        if (opt.epic) f.epic = opt.epic;
+        withBoard(project, (b) => { if (b.features[slug]) fail(`feature ${slug} exists`); b.features[slug] = f; checkDeps(b); });
         for (const d of ['runs', 'jobs']) fs.mkdirSync(path.join(featureDir(project, slug), d), { recursive: true });
         if (f.state === 'ready') appendInbox(project, { from: 'board', line: `ready ${slug}` });
         return console.log(featureDir(project, slug));
       }
       if (sub === 'set') {
-        withBoard(project, (b) => assign(feature(b, slug), pairs, FEATURE_KEYS, FEATURE_STATES));
+        withBoard(project, (b) => {
+          const f = feature(b, slug), was = f.state;
+          assign(f, pairs, FEATURE_KEYS, FEATURE_STATES);
+          checkDeps(b);
+          // Queuing is where the dependency guard bites (scripts/start asks about building on a feature in review).
+          if (f.state === 'queued' && was !== 'queued') {
+            const bl = blockers(b, f);
+            if (bl.hard.length) fail(`${slug} can't start yet: ${blockerText(bl)}`);
+            if (bl.soft && f.stacked_on !== bl.soft) fail(`${slug} comes after ${bl.soft}, which is in review: start ${slug} (asks) to build on it`);
+          }
+        });
         // Ready: tell the dispatcher now (with [run] auto_start it queues the feature), not at its next tick.
         if (pairs.includes('state=ready')) appendInbox(project, { from: 'board', line: `ready ${slug}` });
         return;
@@ -85,6 +122,8 @@ runMain(() => {
         withBoard(project, (b) => {
           const f = feature(b, slug);
           if (!DELETABLE.includes(f.state) || f.worktree) fail(`${slug} is ${f.state}: only ${DELETABLE.join(', ')} features can be deleted`);
+          const after = successors(b, slug);
+          if (after.length) fail(`${after.map((o) => o.slug).join(', ')} come${after.length > 1 ? '' : 's'} after ${slug}: remove that dependency first`);
           delete b.features[slug];
         });
         fs.rmSync(featureDir(project, slug), { recursive: true, force: true });
@@ -129,9 +168,10 @@ runMain(() => {
     case 'show': {
       const b = readBoard(project);
       const list = sub ? [feature(b, sub)] : Object.values(b.features).filter((f) => !['done', 'dropped'].includes(f.state));
-      return console.log(list.length ? list.map(showFeature).join('\n') : 'board empty');
+      return console.log(list.length ? list.map((f) => showFeature(f, b)).join('\n') : 'board empty');
     }
+    case 'next': return console.log(nextText(readBoard(project)));
     case 'path': return console.log(sub ? featureDir(project, sub) : projectDir(project));
-    default: fail('commands: init feature task note decision report waves plan show path');
+    default: fail('commands: init feature task note decision report waves plan show next path');
   }
 });

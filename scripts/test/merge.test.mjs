@@ -86,3 +86,29 @@ test('--auto notes the policy in the commit; undo reverts and puts it back in Id
   assert.equal(board().features.auto.state, 'idea');
   assert.match(g(['log', '-1', '--format=%s']), /Revert/);
 });
+
+test('dependencies: start refuses or asks, stacks on a predecessor in review, merge keeps the order', () => {
+  const B = (...a) => sh(`${S}/board`, a);
+  B('feature', 'add', 'idea1', '--title', 'Idea');
+  feature('base1', 'base1\n');
+  B('feature', 'add', 'later', '--title', 'Later', '--after', 'base1,idea1', '--state', 'ready');
+  B('task', 'add', 'later', 'T1', '--title', 't');
+  assert.match(sh(`${S}/start`, ['later', '--force']).err, /can't start yet: it comes after idea1 \(idea\)/, 'hard: --force does not help');
+  B('feature', 'set', 'later', 'after=base1');
+  const ask = sh(`${S}/start`, ['later']);
+  assert.equal(ask.code, 3);
+  assert.match(ask.out, /builds on base1, which is in review/);
+  assert.match(sh(`${S}/start`, ['later', '--force']).out, /later queued \(position \d+\), on top of base1/);
+  assert.equal(board().features.later.stacked_on, 'base1');
+
+  const wt = sh(`${S}/worktree`, ['create', 'later']).out;
+  assert.equal(fs.readFileSync(path.join(wt, 'app.txt'), 'utf8'), 'base1\n', 'branched from base1, not main');
+  fs.writeFileSync(path.join(wt, 'later.txt'), 'x\n');
+  g(['add', '.'], wt); g(['commit', '-qm', 'later'], wt);
+  B('feature', 'set', 'later', 'state=review');
+  assert.match(sh(`${S}/merge`, ['later']).err, /later comes after base1 \(review\): merge that first/);
+  assert.equal(sh(`${S}/merge`, ['base1']).code, 0);
+  B('feature', 'set', 'base1', 'state=done'); // the dispatcher does this on "merged base1"
+  assert.equal(sh(`${S}/merge`, ['later']).code, 0);
+  assert.ok(fs.existsSync(path.join(repo, 'later.txt')));
+});

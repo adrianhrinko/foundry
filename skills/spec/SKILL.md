@@ -8,5 +8,5 @@ You are the **lead**. Read `${CLAUDE_PLUGIN_ROOT}/skills/go/lead.md` first. `$F`
 1. Resolve "$ARGUMENTS" to a feature (`$F/board show`). If it's a new idea, add it as `/fy:new` does.
    Feature dir: `$F/board path <slug>`. If `spec.md` exists, show its acceptance criteria and ask whether to revise.
 2. Run the interview (lead.md § Spec interview) until nothing material is open or the user says "enough".
-3. Write `spec.md`, get approval, then `$F/board feature set <slug> state=specced`.
+3. Write `spec.md`, get approval, then `$F/board feature set <slug> state=specced`. Then lead.md § Order.
 4. One line: `spec approved. Plan it now? (y/n)` → `plan` (lead.md § Continue).

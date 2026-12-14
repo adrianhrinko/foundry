@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // foundry worktrees for features.
-//   worktree create <slug>   branch foundry/<slug> from base_branch at
+//   worktree create <slug>   branch foundry/<slug> from base_branch (or from the predecessor's branch it is
+//                            stacked on while that isn't merged) at
 //                            ~/.herdr/worktrees/<repo>/foundry-<slug>, runs worktree_setup
 //                            (env ROOT = main checkout), records branch + worktree on the board
 //   worktree remove <slug>   removes the worktree (refuses if it has uncommitted changes); keeps the branch
@@ -9,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execSync, execFileSync } from 'node:child_process';
 import { fail, git, mainRepo, loadConfig, worktreesHome, foundryHome, runMain } from './lib/common.mjs';
+import { readBoard, baseOf } from './lib/store.mjs';
 
 const BOARD = path.join(import.meta.dirname, 'board');
 
@@ -34,7 +36,9 @@ runMain(() => {
   const cfg = loadConfig(repo);
   const exists = git(['branch', '--list', branch], repo);
   fs.mkdirSync(path.dirname(dir), { recursive: true });
-  git(exists ? ['worktree', 'add', dir, branch] : ['worktree', 'add', '-b', branch, dir, cfg.base_branch], repo);
+  let from = cfg.base_branch;
+  try { const b = readBoard(name); if (b.features[slug]) from = baseOf(b, b.features[slug], cfg.base_branch); } catch {}
+  git(exists ? ['worktree', 'add', dir, branch] : ['worktree', 'add', '-b', branch, dir, from], repo);
   for (const step of cfg.worktree_setup) {
     process.stderr.write(`setup: ${step}\n`);
     try { execSync(step, { cwd: dir, stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, ROOT: repo } }); }

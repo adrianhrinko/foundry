@@ -8,7 +8,7 @@
 //          {do:'check', slug, task} · {do:'verify', slug} · {do:'summary', slug} · {do:'automerge', slug} · {do:'restart', agent, slug}
 //          {do:'cleanup', slug, agent} · {do:'stop', agent} · {do:'notify', text} · {do:'log', text}
 import { mergeDecision } from './policy.mjs';
-import { overlapsInProgress, overlapText } from './store.mjs';
+import { overlapsInProgress, overlapText, blockers, blockerText } from './store.mjs';
 
 const ACTIVE = ['building', 'review'];
 
@@ -104,6 +104,8 @@ export function applyEvent(b, ev, ctx) {
   switch (ev.kind) {
     case 'done': {
       if (ev.task === 'fix' || ev.task === 'sync') {
+        // Features built on top of this one's branch pick up its new commits.
+        for (const o of Object.values(b.features)) if (o.stacked_on === f.slug && ACTIVE.includes(o.state) && o.builder) o.needs_sync = true;
         fl.builder = null;
         f.phase = 'verify';
         if (ev.task === 'fix') f.review = null;
@@ -209,10 +211,20 @@ export function reconcile(b, ctx) {
   const live = Object.values(b.features);
   let running = live.filter((f) => (ACTIVE.includes(f.state) || f.state === 'needs-you') && f.builder).length;
 
+  // Dependencies (f.after): a ready or queued feature whose predecessors aren't merged waits, and says for what.
+  // Building on one in review (stacked_on) is only ever your choice (scripts/start), never automatic.
+  const waitsFor = (f) => { const bl = blockers(b, f); return bl.hard.length || (bl.soft && f.stacked_on !== bl.soft) ? blockerText(bl) : null; };
+  for (const f of live.filter((x) => ['ready', 'queued'].includes(x.state))) {
+    const why = waitsFor(f);
+    if (why && f.held !== why) { f.held = why; actions.push({ do: 'log', text: `${f.slug} waits: ${why}` }); }
+    else if (!why && f.held?.startsWith('after ')) f.held = null;
+  }
+
   // Auto-start ([run] auto_start): Ready features queue themselves in the order they became ready, unless they share
   // files with work in progress; then they wait (f.held says why) and you can start them anyway.
   if (ctx.autoStart) {
     for (const f of live.filter((x) => x.state === 'ready' && Object.keys(x.tasks).length).sort((x, y) => (x.ready_since || x.created || '').localeCompare(y.ready_since || y.created || ''))) {
+      if (waitsFor(f)) continue;
       const ov = overlapsInProgress(b, f);
       if (ov.length) {
         const held = `waits for ${overlapText(ov)}: shared files`;
@@ -228,6 +240,7 @@ export function reconcile(b, ctx) {
   // Each gets its own builder (builder-<slug>) in its own Herdr space; it stays until the feature is merged.
   for (const f of live.filter((x) => x.state === 'queued').sort((x, y) => (x.queued_at || '').localeCompare(y.queued_at || ''))) {
     if (running >= ctx.maxParallel) break;
+    if (waitsFor(f)) continue;
     running += 1;
     const agent = `builder-${f.slug}`;
     Object.assign(f, { builder: agent, state: 'building', phase: 'build', round: 0, review: null, qa: null });

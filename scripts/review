@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fail, mainRepo, loadConfig, runMain } from './lib/common.mjs';
-import { readBoard, feature, projectDir } from './lib/store.mjs';
+import { readBoard, feature, projectDir, baseOf } from './lib/store.mjs';
 import { herdr, herdrSpaces, spaceByFolder } from './lib/agents.mjs';
 
 const has = (cmd) => spawnSync('sh', ['-c', `command -v ${cmd}`], { stdio: 'ignore' }).status === 0;
@@ -38,7 +38,7 @@ runMain(() => {
   const builder = crew[f.builder]?.terminal;
   const builderTab = builder && space.tabs.find((tb) => tb.terminals.some((x) => x.terminal === builder));
   const props = { presentation: 'full', space: space.id, tab: builderTab?.id ?? null, source_target: builder ?? null, base_explicit: true,
-    scope: { repo: f.worktree, machine: null, comparison: { mode: 'branch', base: cfg.base_branch } } };
+    scope: { repo: f.worktree, machine: null, comparison: { mode: 'branch', base: baseOf(readBoard(project), f, cfg.base_branch) } } };
   const r = herdr(['do', 'tab.new', JSON.stringify({ name: 'Review', space: space.id, mod: 'annotator', props })]);
   if (!r?.tab) fail('could not open the review tab');
   console.log(`review opened in ${space.name}: pick "Branch" once if it shows Uncommitted; Send review goes to ${f.builder}`);

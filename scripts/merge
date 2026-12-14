@@ -2,7 +2,7 @@
 // Merge a reviewed feature into the base branch, in your main checkout. You run this (board Merge or
 // /fy:merge); agents never merge.
 //   merge <slug> [--auto]     --auto: run by the dispatcher under your [merge] policy (noted in the commit)
-// Refuses (changing nothing) when: the feature isn't in review, its worktree has uncommitted changes, your main
+// Refuses (changing nothing) when: the feature isn't in review, a feature it comes after isn't merged yet, its worktree has uncommitted changes, your main
 // checkout isn't on the base branch, or your uncommitted changes there would be overwritten.
 // On conflicts: aborts the merge and sends the feature back to its builder to merge the base in (exit 2).
 // Success: a --no-ff merge commit whose message is the review summary; optional push (push_after_merge = true).
@@ -22,8 +22,11 @@ runMain(() => {
   const repo = mainRepo();
   const project = path.basename(repo);
   const cfg = loadConfig(repo);
-  const f = feature(readBoard(project), slug);
+  const board = readBoard(project), f = feature(board, slug);
   if (f.state !== 'review') fail(`${slug} is ${f.state}, not ready for review yet`);
+  // Merging it first would bring the unmerged predecessor's code in with it (stacked) or break the order.
+  const first = f.after.filter((s) => board.features[s]?.state !== 'done');
+  if (first.length) fail(`${slug} comes after ${first.map((s) => `${s} (${board.features[s]?.state ?? 'unknown'})`).join(', ')}: merge ${first.length > 1 ? 'those' : 'that'} first`);
   const wt = f.worktree || fail(`${slug} has no worktree`);
   if (git(['status', '--porcelain'], wt)) fail(`${slug}'s worktree has uncommitted changes (${wt}); its builder should commit first`);
   let current = '';

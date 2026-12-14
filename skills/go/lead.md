@@ -46,6 +46,12 @@ On y: `$F/board feature add <slug> --title "<title>" --lane quick --state ready`
   Constraints · Assumptions (whatever the user skipped, with your default).
 - Show the acceptance criteria and ask `Approve spec? (y / edit / show)`. On y: `$F/board feature set <slug> state=specced`.
 
+## Order (when adding or speccing a feature)
+Look at the open features (`$F/board show`). If this one needs another to be merged first (it uses what that one
+builds), or belongs with others under one name (an epic, e.g. `households`), propose it in one line and set it on yes:
+`$F/board feature set <slug> after=<a,b> epic=<name>`. Don't invent links: only what the feature really needs first.
+Starting checks the order (`$F/start`); spec and plan may run ahead of it.
+
 ## Overlap check (before queueing)
 Union of the feature's contract `files` vs. those of features in `queued`/`building`/`review`
 (`$F/board feature get`). On overlap, show the shared paths and ask: queue anyway, or hold it in ready.

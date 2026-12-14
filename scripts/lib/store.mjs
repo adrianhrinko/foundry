@@ -7,7 +7,7 @@ export const FEATURE_STATES = ['idea', 'specced', 'researching', 'planning', 'pl
 export const TASK_STATES = ['queued', 'building', 'checking', 'done', 'fixing', 'disputed', 'escalated', 'needs-you'];
 export const PHASES = ['build', 'verify', 'fixing', 'shipped', 'sync'];
 export const LANES = ['quick', 'standard', 'full'];
-export const FEATURE_KEYS = ['title', 'lane', 'state', 'branch', 'pr', 'worktree', 'builder', 'phase', 'round', 'queued_at', 'verify_sha', 'learn', 'auto_merge'];
+export const FEATURE_KEYS = ['title', 'lane', 'state', 'branch', 'pr', 'worktree', 'builder', 'phase', 'round', 'queued_at', 'verify_sha', 'learn', 'auto_merge', 'after', 'epic', 'stacked_on'];
 export const TASK_KEYS = ['title', 'state', 'round', 'note', 'agent'];
 const NUMERIC = ['round', 'pr'];
 
@@ -24,7 +24,7 @@ export function newFeature(slug, title, lane = 'standard', state = 'idea') {
   checkState(state, FEATURE_STATES);
   return { slug, title, lane, state, branch: null, pr: null, worktree: null, created: new Date().toISOString(),
     queued_at: null, builder: null, phase: null, round: 0, verify_sha: null, review: null, qa: null,
-    tasks: {}, notes: [], decisions: [] };
+    tasks: {}, notes: [], decisions: [], after: [], epic: null };
 }
 
 export function newTask(title, state = 'queued', contract = {}) {
@@ -42,7 +42,7 @@ export function readBoard(project) {
   const b = JSON.parse(fs.readFileSync(file, 'utf8'));
   b.agents ||= {};
   for (const f of Object.values(b.features)) {
-    f.decisions ||= []; f.round ||= 0;
+    f.decisions ||= []; f.round ||= 0; f.after ||= [];
     for (const t of Object.values(f.tasks)) t.contract = { files: [], acceptance: [], wiring: [], frozen: [], depends_on: [], ...t.contract };
   }
   return b;
@@ -85,12 +85,65 @@ export function overlapsInProgress(b, f) {
 }
 export const overlapText = (ov) => ov.map(([s, xs]) => `${s} (${xs.slice(0, 3).join(', ')})`).join('; ');
 
+// Feature dependencies: f.after = [slugs that must come first], f.epic = a group name. A feature starts only when
+// every predecessor is merged (done); when exactly one is still open and it is in review, it can start on top of
+// that branch (stacked, f.stacked_on) if you ask for it; anything earlier blocks it.
+// → { hard: [reasons], soft: slug | null }
+export function blockers(b, f) {
+  const hard = [], review = [];
+  for (const s of f.after || []) {
+    const p = b.features[s];
+    if (!p) hard.push(`${s} (unknown feature)`);
+    else if (p.state === 'done') continue;
+    else if (p.state === 'review') review.push(s);
+    else hard.push(`${s} (${p.state}${p.state === 'dropped' ? ': remove the dependency' : ''})`);
+  }
+  if (!hard.length && review.length > 1) return { hard: review.map((s) => `${s} (review: one in-review feature to build on at a time)`), soft: null };
+  return { hard, soft: hard.length ? null : review[0] || null };
+}
+export const blockerText = (bl) => bl.hard.length ? `after ${bl.hard.join(', ')}` : bl.soft ? `after ${bl.soft} (in review: can build on it)` : '';
+
+// Rejects unknown predecessors, self-dependencies and cycles across the board.
+export function checkDeps(b) {
+  for (const f of Object.values(b.features)) for (const s of f.after || []) {
+    if (s === f.slug) fail(`${f.slug} can't come after itself`);
+    if (!b.features[s]) fail(`${f.slug}: no feature ${s}`);
+  }
+  const seen = new Set(), stack = new Set();
+  const visit = (s, trail) => {
+    if (stack.has(s)) fail(`dependency cycle: ${[...trail.slice(trail.indexOf(s)), s].join(' → ')}`);
+    if (seen.has(s)) return;
+    stack.add(s);
+    for (const p of b.features[s].after || []) visit(p, [...trail, s]);
+    stack.delete(s); seen.add(s);
+  };
+  for (const s of Object.keys(b.features)) visit(s, []);
+}
+
+// Dependency depth: 0 when nothing open comes before it, else 1 + the deepest open predecessor's.
+export function depth(b, f, memo = {}) {
+  if (f.slug in memo) return memo[f.slug];
+  const open = (f.after || []).map((s) => b.features[s]).filter((p) => p && p.state !== 'done');
+  return (memo[f.slug] = open.length ? 1 + Math.max(...open.map((p) => depth(b, p, memo))) : 0);
+}
+
+// The branch a feature's work is compared against and synced from: its predecessor's while stacked on one that
+// isn't merged yet, else the base branch.
+export function baseOf(b, f, baseBranch) {
+  const p = f.stacked_on && b.features[f.stacked_on];
+  return p && p.state !== 'done' && p.branch ? p.branch : baseBranch;
+}
+
+// Features that depend on slug and aren't finished.
+export const successors = (b, slug) => Object.values(b.features).filter((o) => (o.after || []).includes(slug) && !['done', 'dropped'].includes(o.state));
+
 export function assign(target, pairs, keys, states) {
   for (const p of pairs) {
     const i = p.indexOf('=');
     if (i < 1) fail(`expected key=value, got "${p}"`);
     const k = p.slice(0, i), v = p.slice(i + 1);
     if (!keys.includes(k)) fail(`unknown key "${k}" (${keys.join(', ')})`);
+    if (k === 'after') { target.after = [...new Set(v.split(/[,\s]+/).filter(Boolean))]; continue; }
     if (k === 'state') checkState(v, states);
     if (k === 'phase' && v && !PHASES.includes(v)) fail(`phase must be one of ${PHASES.join(', ')}`);
     if (k === 'lane' && !LANES.includes(v)) fail(`lane must be one of ${LANES.join(', ')}`);

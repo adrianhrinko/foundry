@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fail, git, mainRepo, loadConfig, runMain } from './lib/common.mjs';
-import { readBoard, feature, featureDir, waves } from './lib/store.mjs';
+import { readBoard, feature, featureDir, waves, baseOf } from './lib/store.mjs';
 import { crewState, alive } from './lib/agents.mjs';
 
 const S = import.meta.dirname;
@@ -36,7 +36,8 @@ runMain(() => {
   const repo = mainRepo();
   const project = path.basename(repo);
   const cfg = loadConfig(repo);
-  const f = feature(readBoard(project), slug);
+  const board = readBoard(project), f = feature(board, slug);
+  const base = baseOf(board, f, cfg.base_branch); // a predecessor's branch while stacked on it
   const agent = opt.agent || (role === 'builder' ? f.builder : `${role}-${slug}`) || fail('no builder assigned (--agent)');
   const fdir = featureDir(project, slug);
   const runs = path.join(fdir, 'runs');
@@ -49,7 +50,7 @@ runMain(() => {
   const report = (line) => (replyTo ? `hc send ${replyTo} "${line}"` : `${BOARD} report --from ${agent} "${line}"`);
 
   const L = [`# job · ${agent} · ${kind} · ${slug}`, `feature: ${f.title} (${f.lane} lane)`];
-  if (f.worktree) L.push(`worktree: ${f.worktree}`, `branch: ${f.branch} · base: ${cfg.base_branch} · local only: commit, never push`);
+  if (f.worktree) L.push(`worktree: ${f.worktree}`, `branch: ${f.branch} · base: ${base}${base !== cfg.base_branch ? ` (built on ${f.stacked_on}, not merged yet)` : ''} · local only: commit, never push`);
   L.push(`board: ${BOARD} (contracts: board task get ${slug} <task>)`, `feature dir: ${fdir}`);
   if (fs.existsSync(spec)) L.push(`spec: ${spec}`);
   const research = path.join(fdir, 'research.md');
@@ -71,7 +72,7 @@ runMain(() => {
       for (const p of opt.inputs.split(',')) L.push(`- ${abs(p)}`);
       R.push(`when done: ${report((opt.report || `done ${slug} fix <sha>`).replace('<sha>', '<short-sha>'))}`);
     } else if (kind === 'sync') {
-      L.push('', `Do: sync. git merge --no-edit ${cfg.base_branch} (the local base branch; never rebase).`,
+      L.push('', `Do: sync. git merge --no-edit ${base} (the local ${base === cfg.base_branch ? 'base branch' : `branch of ${f.stacked_on}, which this builds on`}; never rebase).`,
         'Resolve conflicts only when the intent of both sides is clear; otherwise report blocked.',
         'Run the acceptance commands of every task, then commit the merge.');
       R.push(`when done: ${report(`done ${slug} sync <short-sha>`)}`, `conflict you can't resolve: ${report(`blocked ${slug}: merge conflict in <files>`)}`);
@@ -80,7 +81,7 @@ runMain(() => {
     const out = path.join(runs, 'review.md');
     const n = fs.existsSync(runs) ? fs.readdirSync(runs).filter((x) => /^review(-r\d+)?\.md$/.test(x)).length : 0;
     if (n && !opt.dry) fs.renameSync(out, path.join(runs, `review-r${n}.md`));
-    L.push(`tasks: ${tasks.join(', ')}`, '', `output: ${out}`, `diff: git diff ${cfg.base_branch}...HEAD (in the worktree)`);
+    L.push(`tasks: ${tasks.join(', ')}`, '', `output: ${out}`, `diff: git diff ${base}...HEAD (in the worktree)`);
     const want = cfg.review?.depth || 'auto';
     if (!['auto', 'basic', 'deep'].includes(want)) fail(`.foundry.toml: review.depth must be auto, basic or deep (got ${want})`);
     const depth = want === 'auto' ? (f.lane === 'quick' ? 'basic' : 'deep') : want;

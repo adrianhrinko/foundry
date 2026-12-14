@@ -247,3 +247,30 @@ test('auto-start: ready features queue themselves in order; an overlap holds one
   assert.equal(b.features.y.held, null);
   assert.deepEqual(parseReport('ready y'), { kind: 'ready', slug: 'y' });
 });
+
+test('dependencies: a feature waits until its predecessors merge; stacked on one in review only when you chose it', () => {
+  const b = board(['first', ['T1']], ['second', ['T1']], ['third', ['T1']]);
+  b.features.second.after = ['first'];
+  b.features.third.after = ['second'];
+  b.features.third.state = 'ready';
+  let a = reconcile(b, ctx({ autoStart: true }));
+  assert.deepEqual(kinds(a), ['builder-first:build:first'], 'queued second waits for first, ready third never auto-starts');
+  assert.equal(b.features.second.state, 'queued');
+  reconcile(b, ctx({ autoStart: true })); // the reason follows the predecessor on the next pass
+  assert.equal(b.features.second.held, 'after first (building)');
+  assert.equal(b.features.third.held, 'after second (queued)');
+
+  toReview(b, 'first');
+  assert.equal(b.features.first.state, 'review');
+  assert.deepEqual(kinds(reconcile(b, ctx())), [], 'in review: still not automatic');
+  assert.equal(b.features.second.held, 'after first (in review: can build on it)');
+
+  b.features.second.stacked_on = 'first'; // you pressed Start anyway (scripts/start --force)
+  assert.deepEqual(kinds(reconcile(b, ctx())), ['builder-second:build:second']);
+  assert.equal(b.features.second.held, null);
+
+  // first gets a fix round from your review → second syncs its new commits
+  ev(b, 'feedback first /r/feedback-1.md'); reconcile(b, ctx());
+  ev(b, 'done first fix abc');
+  assert.equal(b.features.second.needs_sync, true);
+});

@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fail, git, mainRepo, loadBoard, loadConfig, foundryHome, runMain } from './lib/common.mjs';
+import { baseOf } from './lib/store.mjs';
 
 const STUB = /\b(TODO|FIXME|XXX)\b|not implemented|NotImplementedError|unimplemented!\(|todo!\(/i;
 
@@ -25,7 +26,7 @@ runMain(() => {
   const t = f.tasks[id] || fail(`no task ${id}`);
   const wt = f.worktree || fail(`feature ${slug} has no worktree`);
   const c = t.contract || {};
-  const base = git(['merge-base', 'HEAD', loadConfig(repo).base_branch], wt);
+  const base = git(['merge-base', 'HEAD', baseOf(loadBoard(project), f, loadConfig(repo).base_branch)], wt);
 
   const log = [], fails = [], warns = [];
   const section = (title, body) => log.push(`## ${title}\n${body}\n`);

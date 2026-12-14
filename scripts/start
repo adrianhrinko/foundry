@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 // Queue a ready feature (the board's Start button; /fy:run does the same from chat).
 //   start <slug> [--force]
-// Refuses when the feature isn't ready or has no tasks. When its files overlap a feature in progress, it says
-// which and exits 3; --force queues it anyway. The dispatcher starts it when a builder slot is free.
+// Refuses when the feature isn't ready, has no tasks, or comes after features not merged yet (f.after) — except one
+// in review: then it says so and exits 3, and --force queues it on top of that feature's branch (stacked_on).
+// When its files overlap a feature in progress, it says which and exits 3; --force queues it anyway.
+// The dispatcher starts it when a builder slot is free.
 import path from 'node:path';
 import { fail, mainRepo, runMain } from './lib/common.mjs';
-import { readBoard, withBoard, feature, overlapsInProgress, overlapText } from './lib/store.mjs';
+import { readBoard, withBoard, feature, overlapsInProgress, overlapText, blockers, blockerText } from './lib/store.mjs';
 import { alive, crewState } from './lib/agents.mjs';
 
 
@@ -16,15 +18,18 @@ runMain(() => {
   const f = feature(board, slug);
   if (f.state !== 'ready') fail(`${slug} is ${f.state}, not ready`);
   if (!Object.keys(f.tasks).length) fail(`${slug} has no tasks yet`);
+  const bl = blockers(board, f);
+  if (bl.hard.length) fail(`${slug} can't start yet: it comes ${blockerText(bl)}`);
   const overlaps = overlapsInProgress(board, f);
-  if (overlaps.length && !process.argv.includes('--force')) {
-    console.log(`overlaps ${overlapText(overlaps)}: Start again to queue anyway`);
+  const asks = [bl.soft && `builds on ${bl.soft}, which is in review (not merged yet)`, overlaps.length && `overlaps ${overlapText(overlaps)}`].filter(Boolean);
+  if (asks.length && !process.argv.includes('--force')) {
+    console.log(`${asks.join('; ')}: Start again to queue anyway`);
     process.exitCode = 3;
     return;
   }
-  withBoard(project, (b) => Object.assign(feature(b, slug), { state: 'queued', queued_at: new Date().toISOString(), held: null }));
+  withBoard(project, (b) => Object.assign(feature(b, slug), { state: 'queued', queued_at: new Date().toISOString(), held: null, stacked_on: bl.soft || null }));
   const position = Object.values(readBoard(project).features).filter((o) => o.state === 'queued').length;
   const { crew } = crewState(project);
   const on = crew.dispatcher?.terminal && alive(crew.dispatcher.terminal);
-  console.log(`${slug} queued (position ${position})${on ? '' : ': the dispatcher is off, run /fy:up'}`);
+  console.log(`${slug} queued (position ${position})${bl.soft ? `, on top of ${bl.soft}` : ''}${on ? '' : ': the dispatcher is off, run /fy:up'}`);
 });

@@ -104,3 +104,38 @@ test('feature rm deletes early features with their files, refuses once queued', 
   assert.match(r.err, /busy is queued/);
   assert.ok(read().features.busy);
 });
+
+test('dependencies: after/epic, unknown and cycles rejected, queue guard, next in order', () => {
+  run('init');
+  assert.equal(run('feature', 'add', 'books', '--title', 'Cookbooks', '--epic', 'social').code, 0);
+  assert.equal(run('feature', 'add', 'share', '--title', 'Sharing', '--after', 'books', '--epic', 'social').code, 0);
+  assert.equal(run('feature', 'add', 'collab', '--title', 'Collaborators', '--after', 'share').code, 0);
+  assert.deepEqual(read().features.share.after, ['books']);
+  assert.equal(read().features.share.epic, 'social');
+  assert.match(run('feature', 'add', 'x', '--title', 'X', '--after', 'nope').err, /no feature nope/);
+  assert.equal(read().features.x, undefined);
+  assert.match(run('feature', 'set', 'books', 'after=collab').err, /dependency cycle: books → collab → share → books|cycle/);
+  assert.deepEqual(read().features.books.after, [], 'a refused set changes nothing');
+  assert.match(run('feature', 'set', 'books', 'after=books').err, /after itself/);
+
+  // queue guard: hard while the predecessor isn't in review, soft (via start) when it is
+  run('feature', 'set', 'share', 'state=ready');
+  assert.match(run('feature', 'set', 'share', 'state=queued').err, /can't start yet: after books \(idea\)/);
+  run('feature', 'set', 'books', 'state=review');
+  assert.match(run('feature', 'set', 'share', 'state=queued').err, /books, which is in review: start share/);
+  assert.equal(run('feature', 'set', 'share', 'state=queued', 'stacked_on=books').code, 0);
+
+  // next: what can move first, then what waits (spec/plan may run ahead)
+  run('feature', 'set', 'share', 'state=ready', 'stacked_on=');
+  const next = run('next').out;
+  assert.match(next, /^can move now:\n/);
+  assert.match(next, /\n {2}share · ready · social → start on top of books/);
+  assert.match(next, /waiting:\n {2}collab · idea → spec ahead if you like; starts after share \(ready\)/);
+  assert.ok(next.indexOf('share') < next.indexOf('collab'));
+  assert.match(run('show', 'share').out, /epic social · after books ⧗/);
+
+  // a predecessor with open successors can't be deleted; clearing the dependency frees it
+  assert.match(run('feature', 'rm', 'share').err, /collab comes after share/);
+  assert.equal(run('feature', 'set', 'collab', 'after=').code, 0);
+  assert.equal(run('feature', 'rm', 'collab').code, 0);
+});

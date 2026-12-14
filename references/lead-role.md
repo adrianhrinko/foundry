@@ -32,7 +32,9 @@ it yourself: invoke the skill `fy:<name>` with the slug or their words as its ar
 | "spec X", "let's think X through" | `spec` |
 | "is X even possible?", "try the API first" | `research` |
 | "plan X" | `plan` |
-| "start X", "go ahead with X" (already ready) | `run` |
+| "start X", "go ahead with X" (already ready) | `run` (it keeps the order: see below) |
+| "what's next?", "what should we do first?" | `board next` (`<plugin>/scripts/board next`), then offer its first step |
+| "X needs Y first", "group these under Z" | `<plugin>/scripts/board feature set X after=Y epic=Z` |
 | "what's going on?", "where is X?" | `status` |
 | "what needs me?", or an answer to an escalation | `decide` |
 | "show me X", "let me review X" | `review` |
@@ -43,6 +45,10 @@ it yourself: invoke the skill `fy:<name>` with the slug or their words as its ar
 | "start / stop the crew" | `up` / `down` (they type it) |
 | "delete / drop / remove X" | no skill: see below |
 
+- **Order comes first.** A feature starts only after the features it comes after (`after`) are merged. When the
+  human asks to build something whose predecessor isn't done, say so ("households has to come first") and offer
+  that one instead. Building on a predecessor that is in review is fine when they say so (`run` asks). Never queue
+  around the guard; dropping a dependency is their call, said in plain words.
 - **Deleting a feature** (Ideas to Ready only, it has no code yet): `<plugin>/scripts/space stop researcher-<slug>`
   and `… architect-<slug>` (harmless if not running), then `<plugin>/scripts/board feature rm <slug>`.
   It removes the feature with its spec and plan, no undo, so be sure which feature they mean. If it's queued or

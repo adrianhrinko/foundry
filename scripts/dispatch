@@ -10,7 +10,7 @@ import readline from 'node:readline';
 import { spawn, execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { mainRepo, loadConfig, runMain } from './lib/common.mjs';
-import { withBoard, readBoard, inboxFile, projectDir, featureDir } from './lib/store.mjs';
+import { withBoard, readBoard, inboxFile, projectDir, featureDir, baseOf } from './lib/store.mjs';
 import { parseReport, applyEvent, reconcile, attentionState } from './lib/rules.mjs';
 import { effort, effortLines } from './lib/usage.mjs';
 
@@ -53,9 +53,9 @@ function ctx() {
     maxParallel: Number(cfg.builders || 2),
     mergePolicy: cfg.merge,
     diffStat: (slug) => {
-      const f = readBoard(project).features[slug];
+      const b = readBoard(project), f = b.features[slug];
       try {
-        const out = execFileSync('git', ['diff', '--numstat', `${cfg.base_branch}...HEAD`, '--', '.', ':(exclude)docs/foundry'], { cwd: f.worktree, encoding: 'utf8' });
+        const out = execFileSync('git', ['diff', '--numstat', `${baseOf(b, f, cfg.base_branch)}...HEAD`, '--', '.', ':(exclude)docs/foundry'], { cwd: f.worktree, encoding: 'utf8' });
         const rows = out.trim().split('\n').filter(Boolean).map((l) => l.split('\t'));
         return { lines: rows.reduce((n, [a, d]) => n + (Number(a) || 0) + (Number(d) || 0), 0), files: rows.map((r) => r[2]) };
       } catch { return null; }

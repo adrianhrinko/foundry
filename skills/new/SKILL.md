@@ -10,7 +10,7 @@ You are the **lead**. Read `${CLAUDE_PLUGIN_ROOT}/skills/go/lead.md` first. `$F`
 3. With `--quick`, or if triage says quick: run lead.md § Quick contract. The feature ends up `ready`.
    With `--auto-merge`: `$F/board feature set <slug> auto_merge=yes` (it merges itself if it passes the policy's guardrails).
    Otherwise: `$F/board feature add <slug> --title "<title>" --lane <standard|full>` (state `idea`), plus a
-   `$F/board note <slug> "<the idea in the user's words>"`.
+   `$F/board note <slug> "<the idea in the user's words>"`. Then lead.md § Order.
 4. `idea`: one line `<slug> added. Spec it now? (y/n)` → `spec` (lead.md § Continue).
    `ready`: `<slug> ready: starts by itself` when `$F/config get run.auto_start` is true, else
    `<slug> ready. Start it now? (y/n)` → `run`.
