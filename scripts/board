@@ -4,6 +4,7 @@
 //   board feature add <slug> --title T [--lane quick|standard|full] [--state S]
 //   board feature set <slug> key=value...   (title lane state branch pr worktree builder phase round queued_at verify_sha)
 //   board feature get <slug>
+//   board feature rm <slug>                 delete it and its files; only before it is queued (no code yet)
 //   board task add <slug> <id> --title T [--state S] [--contract JSON]
 //     contract: {"criteria":[text],"files":[],"acceptance":[cmd],"wiring":[symbol],"frozen":[path],"depends_on":[task]}
 //   board task set <slug> <id> key=value... (title state round note agent)
@@ -33,6 +34,9 @@ function parse(argv) {
   return { pos, opt };
 }
 
+// Before it is queued: no worktree, branch or builder yet, so nothing but the board entry and its files to lose.
+const DELETABLE = ['idea', 'specced', 'researching', 'planning', 'planned', 'ready'];
+
 const ICON = { done: '✓', building: '⟳', checking: '⟳', fixing: '↺', review: '⧗', 'needs-you': '⚠', disputed: '⚠', escalated: '⚠' };
 
 function showFeature(f) {
@@ -60,7 +64,7 @@ runMain(() => {
     }
     case 'feature': {
       const [slug, ...pairs] = rest;
-      if (!slug) fail('feature add|set|get <slug>');
+      if (!slug) fail('feature add|set|get|rm <slug>');
       if (sub === 'add') {
         if (!opt.title) fail('--title required');
         const f = newFeature(slug, opt.title, opt.lane, opt.state);
@@ -77,7 +81,16 @@ runMain(() => {
         return;
       }
       if (sub === 'get') return console.log(JSON.stringify(feature(readBoard(project), slug), null, 2));
-      return fail('feature add|set|get');
+      if (sub === 'rm') {
+        withBoard(project, (b) => {
+          const f = feature(b, slug);
+          if (!DELETABLE.includes(f.state) || f.worktree) fail(`${slug} is ${f.state}: only ${DELETABLE.join(', ')} features can be deleted`);
+          delete b.features[slug];
+        });
+        fs.rmSync(featureDir(project, slug), { recursive: true, force: true });
+        return console.log(`${slug} deleted`);
+      }
+      return fail('feature add|set|get|rm');
     }
     case 'task': {
       const [slug, id, ...pairs] = rest;

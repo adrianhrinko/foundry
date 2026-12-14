@@ -91,3 +91,16 @@ test('waves, cycles, plan render, decisions, report inbox', () => {
   assert.notEqual(run('feature', 'set', 'imp', 'phase=bogus').code, 0);
   assert.match(run('show', 'imp').out, /imp · standard · idea · builder-1 · 0\/4/);
 });
+
+test('feature rm deletes early features with their files, refuses once queued', () => {
+  run('init');
+  run('feature', 'add', 'gone', '--title', 'Gone');
+  run('feature', 'add', 'busy', '--title', 'Busy', '--state', 'queued');
+  assert.deepEqual(run('feature', 'rm', 'gone'), { code: 0, out: 'gone deleted', err: '' });
+  assert.equal(read().features.gone, undefined);
+  assert.ok(!fs.existsSync(path.join(home, 'demo', 'features', 'gone')));
+  const r = run('feature', 'rm', 'busy');
+  assert.notEqual(r.code, 0);
+  assert.match(r.err, /busy is queued/);
+  assert.ok(read().features.busy);
+});

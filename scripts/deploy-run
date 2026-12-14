@@ -1,0 +1,84 @@
+#!/usr/bin/env node
+// Runs a deploy in its visible tab (started by `deploy`). Holds the project's deploy lock so two never overlap.
+// Works in the main checkout when it is clean and exactly at that commit; otherwise in a throwaway worktree at the
+// commit (worktree_setup runs there first). Then [deploy] checks (names from [checks]), prepare and run, in order;
+// any failure stops it. prepare/run get ROOT (main checkout), SHA, TARGET, BRANCH, HOST_IP and the target's env.
+// Every attempt is recorded in ~/.foundry/<project>/deploys.jsonl.
+//   deploy-run <target|-> <sha>
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { fail, git, mainRepo, loadConfig, runMain, deployTarget, hostIp, expandEnv, worktreesHome } from './lib/common.mjs';
+import { projectDir } from './lib/store.mjs';
+import { tryLock, unlock, holder, waitLock } from './lib/lock.mjs';
+import { deployLock, recordDeploy } from './lib/deploys.mjs';
+
+const dim = (t) => `\x1b[2m${t}\x1b[0m`;
+
+runMain(async () => {
+  const [name, sha] = process.argv.slice(2);
+  if (!name || !sha) fail('usage: deploy-run <target|-> <sha>');
+  const repo = mainRepo();
+  const project = path.basename(repo);
+  const cfg = loadConfig(repo);
+  const t = deployTarget(cfg, name === '-' ? null : name);
+  const lock = deployLock(project);
+  const short = sha.slice(0, 7);
+  if (!tryLock(lock, { project, what: `${short} to ${t.label}` })) fail(`a deploy is running: ${holder(lock)?.what}`);
+  const state = path.join(projectDir(project), 'deploy.json');
+  const started = Date.now();
+  fs.mkdirSync(projectDir(project), { recursive: true });
+  fs.writeFileSync(state, JSON.stringify({ target: t.name, label: t.label, sha, terminal: process.env.HC_TERMINAL_ID || null, pid: process.pid, since: new Date().toISOString() }));
+
+  let wt = null, child = null;
+  const exited = (c) => new Promise((res) => c.on('exit', (code, signal) => res(signal || `exit ${code}`)));
+  const sh = async (cmd, cwd, env) => { console.log(dim(`\n$ ${cmd}\n`)); child = spawn(cmd, { cwd, shell: true, stdio: 'inherit', env }); return exited(child); };
+  process.on('SIGINT', () => {}); // Ctrl+C goes to the command; we stay to record and clean up
+  for (const sig of ['SIGTERM', 'SIGHUP']) process.on(sig, () => { try { child?.kill(sig); } catch {} });
+
+  const deploy = async () => {
+    let cwd = repo;
+    let head = '', branch = '';
+    try { head = git(['rev-parse', 'HEAD'], repo); branch = git(['symbolic-ref', '--short', 'HEAD'], repo); } catch {}
+    console.log(dim(`foundry · ${project} · deploy ${short} → ${t.label}`));
+    if (head !== sha || branch !== cfg.base_branch || git(['status', '--porcelain'], repo)) {
+      wt = path.join(worktreesHome(), project, `foundry-deploy-${short}`);
+      spawnSync('git', ['worktree', 'remove', '--force', wt], { cwd: repo });
+      fs.rmSync(wt, { recursive: true, force: true });
+      console.log(dim(`main checkout isn't clean at ${short}: deploying from a fresh worktree at ${wt}`));
+      git(['worktree', 'add', '--detach', wt, sha], repo);
+      cwd = wt;
+      for (const step of cfg.worktree_setup) {
+        const r = await sh(step, cwd, { ...process.env, ROOT: repo });
+        if (r !== 'exit 0') return `worktree_setup failed (${r})`;
+      }
+    }
+    for (const c of t.checks) {
+      const locked = cfg.lock.checks.includes(c) && cfg.lock.name;
+      if (locked) await waitLock(locked, { project, what: `deploy check ${c}` }, { onWait: (h) => console.log(dim(`waiting for lock "${locked}" (${h?.what})…`)) });
+      const r = await sh(cfg.checks[c], cwd, process.env);
+      if (locked) unlock(locked);
+      if (r !== 'exit 0') return `check ${c} failed (${r})`;
+    }
+    const vars = { ...process.env, ROOT: repo, SHA: sha, TARGET: t.name ?? '', BRANCH: cfg.base_branch, HOST_IP: hostIp() };
+    const env = { ...vars, ...expandEnv(t.env, vars) };
+    if (t.prepare) { const r = await sh(t.prepare, cwd, env); if (r !== 'exit 0') return `prepare failed (${r})`; }
+    const r = await sh(t.run, cwd, env);
+    return r === 'exit 0' ? null : `deploy command failed (${r})`;
+  };
+
+  let err;
+  try { err = await deploy(); } catch (e) { err = e.message; }
+  const secs = Math.round((Date.now() - started) / 1000);
+  recordDeploy(project, { target: t.name, label: t.label, sha, ok: !err, error: err || undefined, at: new Date(started).toISOString(), secs });
+  if (wt) { spawnSync('git', ['worktree', 'remove', '--force', wt], { cwd: repo }); fs.rmSync(wt, { recursive: true, force: true }); }
+  try { if (JSON.parse(fs.readFileSync(state, 'utf8')).pid === process.pid) fs.rmSync(state); } catch {}
+  unlock(lock);
+  console.log(err ? `\n\x1b[1;31m✗ ${short} → ${t.label}: ${err}\x1b[0m` : `\n\x1b[1;32m✓ ${short} deployed to ${t.label} (${secs}s)\x1b[0m`);
+  if (process.stdin.isTTY) {
+    console.log(dim('Press Enter to close this tab.'));
+    process.stdin.setRawMode?.(false);
+    await new Promise((r) => process.stdin.once('data', r));
+  }
+  process.exit(err ? 1 : 0);
+});

@@ -19,6 +19,8 @@ const COLUMNS = [
   ["In review", ["review"]],
   ["Done", ["done"]],
 ];
+// States a feature can be deleted in (no code yet); the same list as scripts/board's.
+const DELETABLE = ["idea", "specced", "researching", "planning", "planned", "ready"];
 const parse = (text, fallback) => { try { return text ? JSON.parse(text) : fallback; } catch { return fallback; } };
 export default class FoundryBoard extends View {
   init(_props, cx) {
@@ -47,7 +49,13 @@ export default class FoundryBoard extends View {
     this.board = parse(await readTextFile(`${this.dir}/board.json`), null);
     this.crew = parse(await readTextFile(`${this.dir}/crew.json`), {});
     this.app = parse(await readTextFile(`${this.dir}/app.json`), null);
-    this.autoStart = !/^\s*auto_start\s*=\s*false/m.test((await readTextFile(`${this.repo}/.foundry.toml`)) ?? "");
+    const toml = (await readTextFile(`${this.repo}/.foundry.toml`)) ?? "";
+    this.autoStart = !/^\s*auto_start\s*=\s*false/m.test(toml);
+    // Try main and Deploy show only when the project configures [app] / [deploy].
+    this.hasApp = /^\s*\[app[\].]/m.test(toml) || /^\s*run_app\s*=/m.test(toml);
+    this.hasDeploy = /^\s*\[deploy[\].]/m.test(toml);
+    this.deploying = parse(await readTextFile(`${this.dir}/deploy.json`), null);
+    this.lastDeploy = parse(((await readTextFile(`${this.dir}/deploys.jsonl`)) ?? "").trim().split("\n").at(-1), null);
     const log = (await readTextFile(`${this.dir}/dispatch.log`)) ?? "";
     this.log = log.trim().split("\n").slice(-4).map((l) => l.replace(/^\S+ /, ""));
     if (this.page) {
@@ -76,7 +84,7 @@ export default class FoundryBoard extends View {
 
   tryMenu(f, t) {
     const running = (x) => this.app?.slug === f.slug && this.app?.target === x.name;
-    const label = this.app?.slug === f.slug ? `App running${this.app.label && this.app.target ? ` · ${this.app.label}` : ""}` : "Try";
+    const label = this.app?.slug === f.slug ? `App running${this.app.label && this.app.target ? ` · ${this.app.label}` : ""}` : f.slug === "main" ? "Try main" : "Try";
     return Popover.new(`try-${f.slug}`).anchor("top_right").open(this.tryPick === f.slug)
       .on_open_change((open, cx) => { if (open) this.tryApp(f); else this.tryPick = null; cx.notify(); })
       .trigger(this.btnLook(t, "try", label))
@@ -87,9 +95,56 @@ export default class FoundryBoard extends View {
           .on_click((_e, ecx) => { this.tryPick = null; this.act("Try", `${this.scripts}/try`, [f.slug, x.name, "--replace"]); ecx.notify(); }))));
   }
 
+  // Deploy: a menu of the base branch's commits not deployed yet (per target); click one to deploy it. Targets that
+  // ask to confirm (the default) take a second click.
+  async openDeploy() {
+    const r = await exec(`${this.scripts}/deploy`, ["--list"], { cwd: this.repo }).catch(() => ({ code: 1 }));
+    this.deployList = r.code === 0 ? parse((r.stdout || "").trim(), []) : [];
+    if (!this.deployList.some((x) => x.name === this.deployTarget)) this.deployTarget = this.deployList[0]?.name ?? null;
+    if (r.code !== 0) this.msg = `Deploy: ${(r.stderr || r.stdout || "").trim().split("\n").at(-1)}`;
+    this.dirty = true;
+  }
+
+  deployMenu(t) {
+    const list = this.deployList ?? [];
+    const cur = list.find((x) => x.name === this.deployTarget) ?? list[0];
+    const ago = (iso) => { const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
+    const label = this.deploying ? `Deploying ${this.deploying.label}…` : "Deploy";
+    const row = (c, note) => {
+      const key = `${cur.name}:${c.sha}`, armed = this.confirmDeploy === key;
+      return h_flex().id(`dep-${c.sha}`).gap(8).px(8).py(6).rounded(6).items_center().cursor_pointer().hover((h) => h.bg(t.hover))
+        .on_click((_e, ecx) => {
+          if (cur.confirm && !armed) { this.confirmDeploy = key; ecx.notify(); return; }
+          this.confirmDeploy = null; this.deployPick = false;
+          this.act("Deploy", `${this.scripts}/deploy`, [...(cur.name ? [cur.name] : []), "--sha", c.sha, "--yes"]); ecx.notify();
+        })
+        .child(div().flex_none().text_size(11.5).font_family(settings().font_family).text_color(t.dim).child(c.short ?? c.sha.slice(0, 7)))
+        .child(div().flex_1().min_w(0).text_size(12.5).truncate().text_color(armed ? t.blocked : t.foreground)
+          .child(armed ? `Click again: deploy ${c.sha.slice(0, 7)} to ${cur.label}` : c.subject ?? note))
+        .when(Boolean(note) && !armed, (e) => e.child(div().flex_none().text_size(11).text_color(t.idle).child(note)));
+    };
+    return Popover.new("deploy").anchor("top_right").open(Boolean(this.deployPick))
+      .on_open_change((open, cx) => { this.deployPick = open; this.confirmDeploy = null; if (open) this.openDeploy(); cx.notify(); })
+      .trigger(this.btnLook(t, "deploy", label))
+      .content(v_flex().mt(4).p(6).gap(2).w(440).rounded(8).bg(t.popover ?? t.raised).border_1().border_color(t.border).shadow_lg()
+        .when(list.length > 1, (e) => e.child(h_flex().gap(4).pb(4).children(list.map((x) => div().id(`dept-${x.name}`).px(10).py(4).rounded(6)
+          .text_size(12).cursor_pointer().bg(x.name === cur?.name ? t.selected ?? t.hover : t.chrome).text_color(x.name === cur?.name ? t.foreground : t.muted)
+          .on_click((_e, ecx) => { this.deployTarget = x.name; this.confirmDeploy = null; ecx.notify(); }).child(x.label)))))
+        .when(!cur, (e) => e.child(div().px(8).py(6).text_size(12.5).text_color(t.muted).child("loading…")))
+        .when(Boolean(cur), (e) => e
+          .child(div().px(8).pt(2).text_size(11.5).text_color(t.muted).child(cur.live ? `Live: ${cur.live.sha.slice(0, 7)} · ${ago(cur.live.at)}` : "Never deployed"))
+          .when(Boolean(cur.last && !cur.last.ok), (e2) => e2.child(div().px(8).text_size(11.5).text_color(t.blocked)
+            .child(`Last try failed: ${cur.last.sha.slice(0, 7)} · ${ago(cur.last.at)}${cur.last.error ? ` · ${cur.last.error}` : ""}`)))
+          .child(div().px(8).pt(6).pb(2).text_size(11.5).font_semibold().text_color(t.muted)
+            .child(!cur.live ? "LATEST COMMITS" : cur.commits.length ? "NOT DEPLOYED YET" : "UP TO DATE"))
+          .child(v_flex().id("deploy-commits").max_h(340).overflow_y_scroll().gap(1)
+            .children(cur.commits.map((c) => row(c, c.feature ? "feature" : null)))
+            .when(Boolean(cur.live), (e2) => e2.child(row({ sha: cur.live.sha, subject: "Redeploy what is live" }, "live"))))));
+  }
+
   openPage(ecx, f) {
     this.stopEditing();
-    this.page = f.slug; this.tab = ["review", "done"].includes(f.state) ? "overview" : ["queued", "building", "needs-you"].includes(f.state) ? "tasks" : "brief"; this.summary = ""; this.spec = ""; this.msg = null; this.confirmMerge = null; this.confirmStart = null; this.tryPick = null; this.taskSel = null;
+    this.page = f.slug; this.tab = ["review", "done"].includes(f.state) ? "overview" : ["queued", "building", "needs-you"].includes(f.state) ? "tasks" : "brief"; this.summary = ""; this.spec = ""; this.msg = null; this.confirmMerge = null; this.confirmStart = null; this.confirmDelete = null; this.tryPick = null; this.taskSel = null;
     this.needReload = true; ecx.notify();
   }
 
@@ -158,6 +213,8 @@ export default class FoundryBoard extends View {
         .when(f.state === "ready" && (!this.autoStart || Boolean(f.held)), (e) => e.child(this.btn(t, "start",
           f.held || this.confirmStart === f.slug ? "Start anyway" : "Start", () => this.start(f), true)))
         .when(!["done", "dropped"].includes(f.state) && !this.editing, (e) => e.child(this.btn(t, "edit", "Edit", () => this.startEditing(f))))
+        .when(DELETABLE.includes(f.state) && !f.worktree && !this.editing, (e) => e.child(this.btn(t, "delete",
+          this.confirmDelete === f.slug ? "Confirm: delete" : "Delete", (_e, ecx) => this.remove(ecx, f))))
         .when(Boolean(f.worktree), (e) => e.child(this.btn(t, "review", "Review", () => this.act("Review", `${s}/review`, [f.slug]), f.state === "review")))
         .when(f.state === "review", (e) => e.child(this.btn(t, "merge", this.confirmMerge === f.slug ? "Confirm: merge" : "Merge", (_e, ecx) => {
           if (this.confirmMerge !== f.slug) { this.confirmMerge = f.slug; this.msg = "click Merge again to confirm"; ecx.notify(); return; }
@@ -217,6 +274,15 @@ export default class FoundryBoard extends View {
     const r = await exec(b, ["plan", f.slug], { cwd: this.repo }).catch((e) => ({ code: 1, stderr: String(e) }));
     if (r.code !== 0) { this.msg = `Mark ready: ${(r.stderr || "").trim().split("\n").at(-1)}`; this.dirty = true; return; }
     this.act("Mark ready", b, ["feature", "set", f.slug, "state=ready"]);
+  }
+
+  // Delete (second click confirms): stops its researcher/architect, then removes it from the board with its files.
+  async remove(ecx, f) {
+    if (this.confirmDelete !== f.slug) { this.confirmDelete = f.slug; this.msg = "click Delete again to confirm: the feature and its spec/plan are removed"; ecx.notify(); return; }
+    this.confirmDelete = null;
+    for (const a of [`researcher-${f.slug}`, `architect-${f.slug}`]) await exec(`${this.scripts}/space`, ["stop", a], { cwd: this.repo }).catch(() => null);
+    await this.act("Delete", `${this.scripts}/board`, ["feature", "rm", f.slug, "--project", this.project]);
+    if (this.msg === `${f.slug} deleted`) { this.page = null; this.dirty = true; }
   }
 
   // Start queues the feature; on a file overlap with work in progress it asks for a second click.
@@ -349,8 +415,11 @@ export default class FoundryBoard extends View {
           .child(`${Object.keys(this.board.attention).filter((a) => this.board.attention[a] === "blocked").join(", ")} asking you (its tab)`)))
         .child(div().text_size(12).text_color(t.dim).child(this.crew.dispatcher ? "dispatcher on" : "dispatcher off"))
         .when(Boolean(this.app), (el) => el.child(div().text_size(12).text_color(t.working).child(`app · ${this.app.slug}${this.app.target ? ` · ${this.app.label}` : ""} running`)))
-        .child(div().flex_1())
-        .child(div().text_size(11.5).text_color(t.dim).truncate().child(this.log.at(-1) ?? "")))
+        .when(this.hasDeploy && Boolean(this.lastDeploy) && !this.deploying, (el) => el.child(div().text_size(12).text_color(this.lastDeploy.ok ? t.dim : t.blocked)
+          .child(`${this.lastDeploy.ok ? "deployed" : "deploy failed"} · ${this.lastDeploy.label} · ${this.lastDeploy.sha.slice(0, 7)}`)))
+        .child(div().flex_1().min_w(0).text_size(11.5).text_color(t.dim).truncate().child(this.msg ?? this.log.at(-1) ?? ""))
+        .when(this.hasApp, (el) => el.child(this.tryMenu({ slug: "main" }, t)))
+        .when(this.hasDeploy, (el) => el.child(this.deployMenu(t))))
       .child(this.boardView(t));
   }
 }

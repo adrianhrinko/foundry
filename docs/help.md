@@ -65,7 +65,8 @@ ask for one in words and the lead gives you the command.
 | `/fy:go <change>` | Shortcut: triage → new (+ spec + plan if needed) → run. |
 | **Review and merge** | |
 | `/fy:review <slug> [--editor]` | Summary in chat + the annotator review tab in the feature's space (or the worktree in your editor). |
-| `/fy:try [slug\|main] [target] \| stop` | Runs the app in a visible tab: from a feature's branch or your main checkout, the way you pick (`[app.targets.*]`: simulator, phone, …; asks when there are several). |
+| `/fy:try [slug\|main] [target] \| stop` | Runs the app in a visible tab: from a feature's branch or your main checkout, the way you pick (`[app.targets.*]`: simulator, phone, …; asks when there are several). On the board: **Try** on a feature, **Try main** in the header. |
+| `/fy:deploy [target] [commit] \| status` | Only with `[deploy]`: deploys a commit of the base branch (you pick it from the ones not deployed yet) with your own deploy command, in a visible tab. On the board: **Deploy** in the header lists them; click one (twice when the target asks to confirm). The lead runs it from "deploy"/"ship it", always asking which commit first. |
 | `/fy:merge <slug>` | Merges into the base branch in your main checkout (refuses safely on conflicts or your own changes in the way). |
 | `/fy:undo <slug>` | Reverts a merged feature with a new commit and puts it back in Ideas. |
 | **When something needs you** | |
@@ -102,6 +103,8 @@ ask for one in words and the lead gives you the command.
 | `[checks]` | Commands verify runs, in order, for every feature (build included). |
 | `[app] run`, `ready`, `ports`, `prepare` | Your dev command for `/fy:try`; agents never run the app. `prepare`: runs first in the app tab (e.g. a native dev build); the app starts only if it passes. Both get `$ROOT` (main checkout) and `$HOST_IP` (this machine's LAN address). `ports`: whatever listens on them is stopped before it starts (leftovers, apps started by hand); the tab warns if one goes down. |
 | `[app.targets.<name>]` | Ways to run the app (`label`, plus any `[app]` key to override, and `env = ["KEY=value"]` with `$ROOT`/`$HOST_IP`). The first is the default; **Try** on the board asks which one. E.g. `sim` and `device` with `env = ["EXPO_PUBLIC_EMULATOR_HOST=$HOST_IP"]` so a phone reaches the emulators on this machine. |
+| `[deploy] run`, `prepare`, `env`, `checks`, `confirm` | Optional; without it there is no deploy anywhere. Your deploy command (gets `$ROOT`, `$SHA`, `$TARGET`, `$BRANCH`, `$HOST_IP`); `checks` = names from `[checks]` run first; `confirm` (default `true`) = a second click. Runs in your main checkout when it's clean at that commit, else in a throwaway worktree (`worktree_setup` first). History: `~/.foundry/<project>/deploys.jsonl`, outside git. Crew agents never deploy. |
+| `[deploy.targets.<name>]` | Where to deploy (`label` plus any `[deploy]` key): e.g. `staging` with `confirm = false` and `prod`. The first is the default. |
 | `[lock] name`, `checks` | Machine-wide lock for fixed ports/emulators, shared by `try` and the listed checks. |
 | `[review] depth`, `editor` | `auto` (by lane) · `basic` · `deep`; editor for "Editor". |
 | `[merge] auto` | `never` (default) · `quick` · `always`: which features may merge without your review. |

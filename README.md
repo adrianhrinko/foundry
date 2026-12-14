@@ -74,7 +74,7 @@ Or skip the commands: tell the lead *"let's add recipe import from a URL"*, answ
 All optional in your lead session, except `merge`, `undo`, `up`, `down` and `setup`, which you type yourself.
 
 `/fy:new` · `/fy:spec` · `/fy:plan` · `/fy:run` · `/fy:go` · `/fy:review` · `/fy:merge` · `/fy:undo` ·
-`/fy:try` · `/fy:status` · `/fy:decide` · `/fy:config` · `/fy:up` · `/fy:down` · **`/fy:help`** (everything, with the full map)
+`/fy:try` · `/fy:deploy` · `/fy:status` · `/fy:decide` · `/fy:config` · `/fy:up` · `/fy:down` · **`/fy:help`** (everything, with the full map)
 
 ---
 

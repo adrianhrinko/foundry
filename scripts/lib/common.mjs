@@ -69,6 +69,9 @@ export function loadConfig(repo) {
 //             ways to run the app (simulator, device, browser…); a target inherits what it doesn't set from [app];
 //             the first one is the default. None: [app] itself is the only way.
 //   [lock]    name = "…"  checks = ["test"]   machine-wide lock shared by the app and these checks
+//   [deploy]  run = "…"  prepare, env (as [app])  checks = ["build"] (names from [checks], run first)
+//             confirm = true (default; false: no second click)   optional: without it there is no deploy anywhere
+//   [deploy.targets.<name>]  label = "…" plus any [deploy] key (staging, prod…); the first one is the default
 export function normalizeConfig(raw) {
   const cfg = { base_branch: 'main', worktree_setup: [], max_fix_rounds: 2, builders: 2, ...raw };
   if (!raw.checks) {
@@ -88,6 +91,21 @@ export function normalizeConfig(raw) {
   for (const [where, a] of [['[app]', cfg.app], ...targets.map((t) => [`[app.targets.${t.name}]`, t])]) {
     if (a?.ports !== undefined && !(Array.isArray(a.ports) && a.ports.every((p) => Number.isInteger(p) && p > 0 && p < 65536))) fail(`.foundry.toml: ${where} ports must be a list of port numbers`);
     if (a?.env !== undefined && !(Array.isArray(a.env) && a.env.every((e) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(e)))) fail(`.foundry.toml: ${where} env must be a list of "KEY=value" strings`);
+  }
+  // [deploy]: optional; same shape as [app] (run, prepare, env, targets) plus checks and confirm. None: no deploy anywhere.
+  const dtargets = [];
+  for (const k of Object.keys(raw)) {
+    const m = k.match(/^deploy\.targets\.([A-Za-z0-9_-]+)$/);
+    if (!m) continue;
+    delete cfg[k];
+    dtargets.push({ name: m[1], label: m[1], ...raw[k] });
+  }
+  cfg.deploy = raw.deploy || dtargets.length ? { ...(raw.deploy || {}), targets: dtargets } : null;
+  for (const [where, d] of [['[deploy]', cfg.deploy], ...dtargets.map((t) => [`[deploy.targets.${t.name}]`, t])]) {
+    if (!d) continue;
+    if (d.env !== undefined && !(Array.isArray(d.env) && d.env.every((e) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(e)))) fail(`.foundry.toml: ${where} env must be a list of "KEY=value" strings`);
+    if (d.confirm !== undefined && typeof d.confirm !== 'boolean') fail(`.foundry.toml: ${where} confirm must be true or false`);
+    if (d.checks !== undefined && !(Array.isArray(d.checks) && d.checks.every((c) => cfg.checks[c]))) fail(`.foundry.toml: ${where} checks must list names from [checks]`);
   }
   cfg.lock = { name: null, checks: [], ...(raw.lock || {}) };
   if (cfg.lock.checks.length && !cfg.lock.name) cfg.lock.name = 'default';
@@ -112,6 +130,16 @@ export function appTarget(cfg, name) {
   const t = name ? targets.find((x) => x.name === name) : targets[0];
   if (!t) fail(`no target "${name}" (targets: ${targets.map((x) => x.name).join(', ')})`);
   return { ...base, ...t };
+}
+
+// How to deploy: the named target (default: the first) over [deploy]. confirm defaults to true.
+export function deployTarget(cfg, name) {
+  if (!cfg.deploy) fail('no [deploy] in .foundry.toml');
+  const { targets = [], ...base } = cfg.deploy;
+  let t = { name: null, label: 'deploy' };
+  if (targets.length) t = (name ? targets.find((x) => x.name === name) : targets[0]) || fail(`no deploy target "${name}" (targets: ${targets.map((x) => x.name).join(', ')})`);
+  else if (name) fail(`no [deploy.targets.${name}] in .foundry.toml (no targets defined)`);
+  return { confirm: true, checks: [], ...base, ...t };
 }
 
 // This machine's address on the local network: what a phone or an Android emulator uses to reach dev servers here.

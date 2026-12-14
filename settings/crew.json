@@ -41,6 +41,7 @@
       "Bash(gh api *)",
       "Bash(gh secret *)",
       "Bash(gh auth *)",
+      "Bash({{PLUGIN_ROOT}}/scripts/deploy*)",
       "Bash(firebase deploy*)",
       "Bash(firebase use *)",
       "Bash(npm publish*)",

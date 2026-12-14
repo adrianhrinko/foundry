@@ -1,0 +1,71 @@
+#!/usr/bin/env node
+// Deploy the base branch with the project's own [deploy] command, in a visible "deploy · <label>" tab.
+// Only you (board Deploy, /fy:deploy, or the lead after asking you) start it; crew agents never deploy.
+//   deploy --list                      JSON per target: {name, label, confirm, live, last, commits} ([] = no [deploy])
+//                                      commits: the base branch's commits not deployed there yet, newest first
+//   deploy --status                    one line per target (nothing without [deploy])
+//   deploy [target] [--sha <commit>] [--yes]
+//                                      deploy a commit of the base branch (default: its tip) to the target (default:
+//                                      the first); --yes is required when the target asks to confirm (the default)
+// Exit codes: 0 started · 4 a deploy of this project is running · 5 needs --yes
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fail, git, mainRepo, loadConfig, runMain, deployTarget } from './lib/common.mjs';
+import { holder } from './lib/lock.mjs';
+import { herdr, herdrSpaces, projectSpace } from './lib/agents.mjs';
+import { deployLock, readDeploys, targetState } from './lib/deploys.mjs';
+
+const S = import.meta.dirname;
+const ago = (iso) => {
+  const m = Math.round((Date.now() - Date.parse(iso)) / 60000);
+  return m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
+};
+
+runMain(() => {
+  const args = process.argv.slice(2);
+  const flag = (f) => args.includes(f);
+  const opt = (f) => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] || fail(`${f} needs a value`) : null; };
+  const repo = mainRepo();
+  const project = path.basename(repo);
+  const cfg = loadConfig(repo);
+  const base = cfg.base_branch;
+
+  if (flag('--list') || flag('--status')) {
+    if (!cfg.deploy) return flag('--list') ? console.log('[]') : undefined;
+    const deploys = readDeploys(project);
+    const names = cfg.deploy.targets.length ? cfg.deploy.targets.map((t) => t.name) : [null];
+    const list = names.map((n) => {
+      const t = deployTarget(cfg, n);
+      return { name: t.name, label: t.label, confirm: t.confirm, ...targetState(repo, project, base, t.name, deploys) };
+    });
+    if (flag('--list')) return console.log(JSON.stringify(list));
+    for (const t of list) {
+      const live = t.live ? `${t.live.sha.slice(0, 7)}, ${ago(t.live.at)}` : 'never deployed';
+      const failed = t.last && !t.last.ok ? ` · last try failed (${t.last.sha.slice(0, 7)}, ${ago(t.last.at)})` : '';
+      const feats = t.commits.map((c) => c.feature).filter(Boolean);
+      const behind = !t.live ? '' : t.commits.length ? ` · ${t.commits.length} commit(s) not deployed${feats.length ? `: ${feats.slice(0, 4).join(', ')}${feats.length > 4 ? ` +${feats.length - 4}` : ''}` : ''}` : ' · up to date';
+      console.log(`${t.label}: ${live}${behind}${failed}`);
+    }
+    return;
+  }
+
+  const name = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--sha');
+  const t = deployTarget(cfg, name);
+  if (!t.run) fail(`no run command for ${t.name ? `[deploy.targets.${t.name}]` : '[deploy]'} in .foundry.toml`);
+  let sha;
+  try { sha = git(['rev-parse', '--verify', `${opt('--sha') || base}^{commit}`], repo); } catch { fail(`no commit ${opt('--sha')}`); }
+  if (!git(['branch', '--contains', sha, '--format=%(refname:short)'], repo).split('\n').includes(base)) fail(`${sha.slice(0, 7)} is not on ${base}: only merged work is deployed`);
+  const h = holder(deployLock(project));
+  if (h) { console.log(`a deploy is running: ${h.what}`); process.exitCode = 4; return; }
+  const what = `${sha.slice(0, 7)} to ${t.label}`;
+  if (t.confirm && !flag('--yes')) { console.log(`${t.label} asks to confirm: deploy ${what}? (rerun with --yes)`); process.exitCode = 5; return; }
+
+  const argv = ['node', path.join(S, 'deploy-run'), t.name ?? '-', sha];
+  const spaces = herdrSpaces();
+  const space = spaces.length ? projectSpace(repo, spaces) : null;
+  if (!space) return console.log(`No Herdr space found. Run it yourself:\n  ${argv.map((a) => JSON.stringify(a)).join(' ')}`);
+  const r = herdr(['do', 'tab.new', '--space', space.id, '--name', `deploy · ${t.label} · ${sha.slice(0, 7)}`, '--folder', repo, '--argv', JSON.stringify(argv)]);
+  if (!r?.terminal) fail('could not open the deploy tab');
+  try { execFileSync('hc', ['label', r.terminal, `foundry.project=${project}`, 'foundry.role=deploy'], { stdio: 'ignore' }); } catch {}
+  console.log(`deploying ${what} in its tab`);
+});

@@ -31,6 +31,12 @@ prepare = "<cmd>"                  # optional: runs first, in view (e.g. build/i
 # label = "<shown on Try>"         # default. Any [app] key overrides [app] for this target; env = ["KEY=value", …]
 # env = ["API_HOST=$HOST_IP"]      # with $ROOT and $HOST_IP (this machine's LAN address, for phones/emulators)
 
+# [deploy]                         # optional: only if the project clearly deploys (see below); else leave it out
+# run = "<deploy command>"         # gets $SHA $TARGET $BRANCH $ROOT; deploys a base-branch commit you pick
+# checks = ["build"]               # optional: names from [checks] to run first
+# [deploy.targets.<name>]          # optional (staging, prod…): label + any [deploy] key; confirm = false skips
+# label = "<shown on Deploy>"      # the second click (default true)
+
 [review]                           # optional: "Open in editor" on the board uses this (else cursor/code/zed)
 editor = "<cursor|code|zed|…>"
 depth = "auto"                     # optional: auto (quick lane → basic, else deep) | basic | deep
@@ -55,6 +61,9 @@ checks = ["<checks that need it, e.g. test>"]
    - `[app.targets.*]`: only when the project clearly has several ways to run (e.g. iOS + Android, simulator +
      device scripts); otherwise leave them out.
    - `[lock]`: ask the user only when tests or the app clearly start emulators/servers on fixed ports.
+   - `[deploy]`: only when the repo clearly deploys (a deploy script or Makefile target, firebase.json, vercel.json,
+     netlify.toml, fly.toml, app.yaml, a CI deploy job…). Propose the command it already uses, uncommented, and say
+     what it is; never invent one. Nothing found: leave the block out (no Deploy button anywhere).
 3. Write `.foundry.toml`, then run `$F/board init` and `$F/ui install`. Tell the user to commit `.foundry.toml` when it
    suits them (don't commit it yourself).
 4. Review UI: `$F/annotator status`. If herdr-annotator isn't installed, say in one line: "foundry reviews in

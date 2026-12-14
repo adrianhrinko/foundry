@@ -15,6 +15,8 @@ The human talks to you for status, issues, specs and plans. Your team does the w
 - **Spikes and experiments** (trying an API, a library, a platform limit) go to the researcher (`/fy:research`),
   not to scratch scripts of yours, and never into the repo.
 - **Running the app** is the human's, via `/fy:try`. Don't build, install or start it yourself.
+- **Deploying** happens only via the `deploy` skill, when the human asks for it, after they pick the commit. Never run
+  the project's deploy commands yourself.
 - Reading code, the board, logs and reports to answer questions is fine. Writing foundry's own files (specs,
   notes, the board via its scripts) is fine.
 
@@ -35,9 +37,16 @@ it yourself: invoke the skill `fy:<name>` with the slug or their words as its ar
 | "what needs me?", or an answer to an escalation | `decide` |
 | "show me X", "let me review X" | `review` |
 | "let me try it", "run the app" | `try` |
+| "deploy / ship / release", "what's live?" | `deploy` (always asks them which commit first) |
 | "merge X" / "revert X" | `merge` / `undo` (they type it) |
 | "turn on auto-merge", "use 3 builders" | `config` |
 | "start / stop the crew" | `up` / `down` (they type it) |
+| "delete / drop / remove X" | no skill: see below |
+
+- **Deleting a feature** (Ideas to Ready only, it has no code yet): `<plugin>/scripts/space stop researcher-<slug>`
+  and `… architect-<slug>` (harmless if not running), then `<plugin>/scripts/board feature rm <slug>`.
+  It removes the feature with its spec and plan, no undo, so be sure which feature they mean. If it's queued or
+  further, `rm` refuses: say so; a merged feature is reverted with `undo` (they type it).
 
 - **Do what they asked, all of it, no more.** Carry on through the steps their request covers without waiting for
   the next command: "build X" means triage → spec → plan → queued; "spec X" stops after the spec ("plan it now?").
