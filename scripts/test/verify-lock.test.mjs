@@ -104,3 +104,37 @@ test('try --targets lists them; app-run runs the chosen target with its env, ROO
   assert.match(sim.out, /run MODE=sim HOST= /);
   assert.notEqual(sh('node', [`${S}/app-run`, 'main', r2, 'web'], r2).code, 0);
 });
+
+test('check: acceptance commands matching [lock] acceptance wait for the lock; others run at once', async () => {
+  const r3 = path.join(tmp, 'emu');
+  fs.mkdirSync(r3);
+  g(['init', '-q', '-b', 'main'], r3); g(['config', 'user.email', 't@t'], r3); g(['config', 'user.name', 't'], r3);
+  fs.writeFileSync(path.join(r3, '.foundry.toml'), '[lock]\nname = "emu-test"\nacceptance = ["emulators:exec"]\n');
+  g(['add', '.'], r3); g(['commit', '-qm', 'init'], r3);
+  sh(`${S}/board`, ['init'], r3);
+  sh(`${S}/board`, ['feature', 'add', 'e', '--title', 'E'], r3);
+  const contract = JSON.stringify({ files: ['a.txt'], acceptance: ['echo plain', 'echo emulators:exec run'] });
+  assert.equal(sh(`${S}/board`, ['task', 'add', 'e', 'T1', '--title', 't', '--contract', contract], r3).code, 0);
+  assert.equal(sh(`${S}/worktree`, ['create', 'e'], r3).code, 0);
+  const w = sh(`${S}/worktree`, ['path', 'e'], r3).out;
+  fs.writeFileSync(path.join(w, 'a.txt'), 'x'); g(['add', '.'], w); g(['commit', '-qm', 'a'], w);
+
+  const holderScript = `import { tryLock } from ${JSON.stringify(path.join(S, 'lib', 'lock.mjs'))}; tryLock('emu-test', { project: 'other', what: 'check x T9' }); console.log('held'); setTimeout(() => process.exit(0), 3000);`;
+  const h = spawn(process.execPath, ['--input-type=module', '-e', holderScript], { env });
+  await new Promise((r) => h.stdout.once('data', r));
+  const t0 = Date.now();
+  const r = await new Promise((resolve) => {
+    const p = spawn(`${S}/check`, ['e', 'T1'], { cwd: r3, env });
+    let out = '';
+    p.stdout.on('data', (d) => (out += d)); p.stderr.on('data', (d) => (out += d));
+    p.on('close', (code) => resolve({ code, out }));
+  });
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /check e\/T1: PASS/);
+  assert.ok(Date.now() - t0 >= 2000, 'it waited for the holder');
+  const log = fs.readFileSync(path.join(env.FOUNDRY_HOME, 'emu', 'features', 'e', 'runs', 'T1', 'check.log'), 'utf8');
+  assert.match(log, /acceptance: echo emulators:exec run → exit 0\nwaited for lock "emu-test" held by other \(check x T9\)/);
+  assert.doesNotMatch(log, /acceptance: echo plain → exit 0\nwaited/);
+  assert.equal(fs.existsSync(path.join(env.FOUNDRY_HOME, 'locks', 'emu-test')), false, 'lock released');
+  assert.throws(() => normalizeConfig(parseToml('[lock]\nacceptance = "emulators:exec"\n')), /acceptance must be a list/);
+});

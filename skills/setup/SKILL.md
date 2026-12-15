@@ -53,6 +53,7 @@ auto_start = true                  # Ready features start by themselves; false: 
 [lock]                             # only if checks or the app use fixed ports/emulators/a local DB
 name = "<shared name, e.g. firebase-emulators>"  # same name in every project that uses those ports
 checks = ["<checks that need it, e.g. test>"]
+acceptance = ["<fragments of task acceptance commands that need it, e.g. emulators:exec, test:rules>"]
 ```
    - Include only checks that exist. Never invent commands. Keep the order cheap → slow.
    - `worktree_setup` copies (with `$ROOT` = the main checkout) the gitignored files the app or tests need, found with

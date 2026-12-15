@@ -69,6 +69,7 @@ export function loadConfig(repo) {
 //             ways to run the app (simulator, device, browser…); a target inherits what it doesn't set from [app];
 //             the first one is the default. None: [app] itself is the only way.
 //   [lock]    name = "…"  checks = ["test"]   machine-wide lock shared by the app and these checks
+//             acceptance = ["emulators:exec"]  task acceptance commands containing any of these take it too (check)
 //   [deploy]  run = "…"  prepare, env (as [app])  checks = ["build"] (names from [checks], run first)
 //             confirm = true (default; false: no second click)   optional: without it there is no deploy anywhere
 //   [deploy.targets.<name>]  label = "…" plus any [deploy] key (staging, prod…); the first one is the default
@@ -107,8 +108,9 @@ export function normalizeConfig(raw) {
     if (d.confirm !== undefined && typeof d.confirm !== 'boolean') fail(`.foundry.toml: ${where} confirm must be true or false`);
     if (d.checks !== undefined && !(Array.isArray(d.checks) && d.checks.every((c) => cfg.checks[c]))) fail(`.foundry.toml: ${where} checks must list names from [checks]`);
   }
-  cfg.lock = { name: null, checks: [], ...(raw.lock || {}) };
-  if (cfg.lock.checks.length && !cfg.lock.name) cfg.lock.name = 'default';
+  cfg.lock = { name: null, checks: [], acceptance: [], ...(raw.lock || {}) };
+  if (!(Array.isArray(cfg.lock.acceptance) && cfg.lock.acceptance.every((x) => typeof x === 'string' && x.trim()))) fail('.foundry.toml: [lock] acceptance must be a list of command fragments');
+  if ((cfg.lock.checks.length || cfg.lock.acceptance.length) && !cfg.lock.name) cfg.lock.name = 'default';
   // [merge]: which features may merge without your review (see lib/policy.mjs). Default: none.
   cfg.merge = { auto: 'never', max_lines: 150, push: Boolean(raw.push_after_merge),
     review_paths: ['**/auth/**', '**/*.rules', '**/.github/**', '**/migrations/**', '**/.env*'], ...(raw.merge || {}) };

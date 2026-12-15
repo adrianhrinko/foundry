@@ -2,7 +2,8 @@
 // Run a task's contract checks in the feature worktree. The builder never self-certifies; the lead runs this.
 //   check <slug> <task>
 // Checks (all against merge-base with base_branch, committed changes only):
-//   acceptance  each contract.acceptance command exits 0
+//   acceptance  each contract.acceptance command exits 0 (one containing a [lock] acceptance fragment runs under the
+//               machine-wide lock [lock].name, so it waits for other emulator tests or your app instead of failing)
 //   stubs       no added TODO/FIXME/XXX/"not implemented" lines
 //   frozen      no changes to contract.frozen paths (tests the builder must not weaken)
 //   wiring      each contract.wiring symbol appears in a file outside the ones that define it
@@ -14,10 +15,11 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fail, git, mainRepo, loadBoard, loadConfig, foundryHome, runMain } from './lib/common.mjs';
 import { baseOf } from './lib/store.mjs';
+import { waitLock, unlock } from './lib/lock.mjs';
 
 const STUB = /\b(TODO|FIXME|XXX)\b|not implemented|NotImplementedError|unimplemented!\(|todo!\(/i;
 
-runMain(() => {
+runMain(async () => {
   const [slug, id] = process.argv.slice(2);
   if (!slug || !id) fail('usage: check <slug> <task>');
   const repo = mainRepo();
@@ -26,14 +28,25 @@ runMain(() => {
   const t = f.tasks[id] || fail(`no task ${id}`);
   const wt = f.worktree || fail(`feature ${slug} has no worktree`);
   const c = t.contract || {};
-  const base = git(['merge-base', 'HEAD', baseOf(loadBoard(project), f, loadConfig(repo).base_branch)], wt);
+  const cfg = loadConfig(repo);
+  const base = git(['merge-base', 'HEAD', baseOf(loadBoard(project), f, cfg.base_branch)], wt);
 
   const log = [], fails = [], warns = [];
   const section = (title, body) => log.push(`## ${title}\n${body}\n`);
 
   for (const cmd of c.acceptance || []) {
+    const locked = cfg.lock.acceptance.some((frag) => cmd.includes(frag));
+    let waited = '';
+    if (locked) {
+      const ok = await waitLock(cfg.lock.name, { project, what: `check ${slug} ${id}` }, {
+        timeoutMs: (cfg.check_timeout_minutes || 30) * 60 * 1000,
+        onWait: (h) => { waited = `waited for lock "${cfg.lock.name}" held by ${h?.project ?? '?'} (${h?.what ?? '?'})\n`; },
+      });
+      if (!ok) { section(`acceptance: ${cmd} → lock timeout`, waited); fails.push(`acceptance "${cmd}": lock "${cfg.lock.name}" stayed busy`); continue; }
+    }
     const r = spawnSync(cmd, { cwd: wt, shell: true, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-    const out = `${r.stdout || ''}${r.stderr || ''}`.split('\n').slice(-80).join('\n');
+    if (locked) unlock(cfg.lock.name);
+    const out = `${waited}${r.stdout || ''}${r.stderr || ''}`.split('\n').slice(-80).join('\n');
     section(`acceptance: ${cmd} → exit ${r.status}`, out);
     if (r.status !== 0) fails.push(`acceptance "${cmd}"`);
   }
