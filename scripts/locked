@@ -1,0 +1,31 @@
+#!/usr/bin/env node
+// Run a command the way task checks run it: if it contains a [lock] acceptance fragment, under the machine-wide
+// lock [lock].name, so a builder's own test run waits for checks and your app instead of clashing on a shared stack.
+//   locked "<command>"    runs in the current directory; exits with the command's code
+// Only a task's acceptance command (or several joined with &&) runs: crew agents may run foundry scripts without
+// asking, so this must not run anything a check wouldn't.
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fail, mainRepo, loadConfig, loadBoard, runMain } from './lib/common.mjs';
+import { waitLock, unlock } from './lib/lock.mjs';
+
+runMain(async () => {
+  const cmd = process.argv.slice(2).join(' ') || fail('usage: locked "<command>"');
+  const repo = mainRepo();
+  const cfg = loadConfig(repo);
+  const known = new Set(Object.values(loadBoard(path.basename(repo)).features)
+    .flatMap((f) => Object.values(f.tasks || {}).flatMap((t) => t.contract?.acceptance || [])));
+  const odd = known.has(cmd) ? [] : cmd.split('&&').map((x) => x.trim()).filter((x) => !known.has(x));
+  if (odd.length) fail(`locked runs only task acceptance commands; not one: ${odd.join(' · ')} (run it directly)`);
+  const name = cfg.lock.acceptance.some((frag) => cmd.includes(frag)) ? cfg.lock.name : null;
+  if (name) {
+    const ok = await waitLock(name, { project: path.basename(repo), what: `${process.env.FOUNDRY_AGENT || 'locked'}: ${cmd.slice(0, 60)}` }, {
+      timeoutMs: (cfg.check_timeout_minutes || 30) * 60 * 1000,
+      onWait: (h) => process.stderr.write(`locked: waiting for lock "${name}" held by ${h?.project ?? '?'} (${h?.what ?? '?'})\n`),
+    });
+    if (!ok) fail(`lock "${name}" stayed busy`);
+  }
+  const r = spawnSync(cmd, { shell: true, stdio: 'inherit' });
+  if (name) unlock(name);
+  process.exitCode = r.status ?? 1;
+});

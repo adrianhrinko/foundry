@@ -139,6 +139,29 @@ test('check: an acceptance command matching [lock] acceptance takes the lock for
   assert.throws(() => normalizeConfig(parseToml('[lock]\nacceptance = "emulators:exec"\n')), /acceptance must be a list/);
 });
 
+test('locked: a builder\'s acceptance command waits for the lock; anything else is refused', async () => {
+  const r3 = path.join(tmp, 'emu');
+  const holderScript = `import { tryLock } from ${JSON.stringify(path.join(S, 'lib', 'lock.mjs'))}; tryLock('emu-test', { project: 'other', what: 'check x T9' }); console.log('held'); setTimeout(() => process.exit(0), 2500);`;
+  const h = spawn(process.execPath, ['--input-type=module', '-e', holderScript], { env });
+  await new Promise((r) => h.stdout.once('data', r));
+  const t0 = Date.now();
+  const r = await new Promise((resolve) => {
+    const p = spawn(`${S}/locked`, ['echo emulators:exec run'], { cwd: r3, env });
+    let out = '';
+    p.stdout.on('data', (d) => (out += d)); p.stderr.on('data', (d) => (out += d));
+    p.on('close', (code) => resolve({ code, out }));
+  });
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /waiting for lock "emu-test" held by other[\s\S]*emulators:exec run/);
+  assert.ok(Date.now() - t0 >= 1500, 'it waited for the holder');
+  assert.equal(fs.existsSync(path.join(env.FOUNDRY_HOME, 'locks', 'emu-test')), false, 'lock released');
+  const bad = sh(`${S}/locked`, ['echo emulators:exec run && echo sneaky'], r3);
+  assert.notEqual(bad.code, 0);
+  assert.match(bad.err, /only task acceptance commands; not one: echo sneaky/);
+  const job = sh(`${S}/job`, ['builder', 'build', 'e', '--agent', 'b-1', '--dry'], r3);
+  assert.match(job.out, /shared stack: run acceptance commands containing "emulators:exec" as .*\/locked "<command>"/);
+});
+
 test('[verify] artifacts: what the checks leave behind is kept, listed in the evidence and the summary', () => {
   const toml = path.join(repo, '.foundry.toml');
   const orig = fs.readFileSync(toml, 'utf8');

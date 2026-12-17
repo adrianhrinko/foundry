@@ -84,6 +84,10 @@ runMain(() => {
 
   if (role === 'builder') {
     L.push(`tasks: ${tasks.join(', ')}`);
+    if (cfg.lock.acceptance.length) {
+      L.push(`shared stack: run acceptance commands containing ${cfg.lock.acceptance.map((x) => `"${x}"`).join(', ')} as ${path.join(S, 'locked')} "<command>",`,
+        'exactly as the contract writes them (it waits while a task check or the app uses the stack; join several with && in one call)');
+    }
     if (kind === 'build') {
       const w = waves(f).map((x) => x.filter((t) => tasks.includes(t))).filter((x) => x.length);
       L.push('', 'Do: build the tasks wave by wave. Tasks in one wave may run as parallel implementer subagents', '(isolation: worktree) unless they share files; merge their branches into the feature branch.');
