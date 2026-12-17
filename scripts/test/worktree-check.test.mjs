@@ -92,6 +92,13 @@ test('scope warning leaves out the files of the feature\'s other tasks', () => {
   assert.match(log, /## outside scope \(warning\)\nextra\.txt\n/);
 });
 
+test('board works from a feature folder under ~/.foundry, outside any git repo', () => {
+  const r = sh(`${S}/board`, ['feature', 'get', 'fmt'], path.join(env.FOUNDRY_HOME, 'app', 'features', 'fmt'));
+  assert.equal(r.code, 0, r.err);
+  assert.equal(JSON.parse(r.out).slug, 'fmt');
+  assert.match(sh(`${S}/board`, ['show'], tmp).err, /not in a git repo \(or a project folder under ~\/\.foundry\)/);
+});
+
 test('worktree remove keeps the branch', () => {
   const r = sh(`${S}/worktree`, ['remove', 'fmt']);
   assert.equal(r.code, 0, r.err);

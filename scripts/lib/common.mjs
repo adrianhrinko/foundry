@@ -14,7 +14,13 @@ export function git(args, cwd) {
 // The main checkout of the repo containing cwd (also when cwd is a worktree).
 export function mainRepo(cwd = process.cwd()) {
   try { return path.dirname(git(['rev-parse', '--path-format=absolute', '--git-common-dir'], cwd)); }
-  catch { fail('not in a git repo'); }
+  catch {
+    // In a project's folder under ~/.foundry (e.g. a feature dir): its board knows the repo.
+    const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+    const rel = path.relative(real(foundryHome()), real(cwd)).split(path.sep)[0];
+    try { if (rel && rel !== '..') { const repo = JSON.parse(fs.readFileSync(path.join(foundryHome(), rel, 'board.json'), 'utf8')).repo; if (repo) return repo; } } catch {}
+    fail('not in a git repo (or a project folder under ~/.foundry)');
+  }
 }
 
 export const foundryHome = () => process.env.FOUNDRY_HOME || path.join(os.homedir(), '.foundry');
