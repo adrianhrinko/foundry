@@ -23,6 +23,7 @@ until_state() { # slug state [seconds]
 mkdir -p "$R" && cd "$R"
 git init -q -b main && git config user.email t@t && git config user.name t
 printf 'base_branch = "main"\nmax_fix_rounds = 2\n[checks]\nlint = "true"\nbuild = "test -f T1.txt"\n' > .foundry.toml
+printf '[notify]\ncommand = "echo \\"$FOUNDRY_MESSAGE\\" >> %s/notified"\n' "$T" >> .foundry.toml
 echo base > README && git add -A && git commit -qm init
 
 $B init >/dev/null
@@ -38,7 +39,8 @@ D=$(hc run --bg --no-parent --json --name "e2e-dispatch-$$" --cwd "$R" -- env FO
 ids+=("$D")
 
 until_state alpha review; until_state beta review
-for i in $(seq 1 10); do [ -f "$FOUNDRY_HOME/$P/features/alpha/runs/summary.md" ] && break; sleep 1; done
+for i in $(seq 1 10); do grep -q "alpha ready for your review" "$T/notified" || { echo "FAIL: [notify] command not run for alpha"; exit 1; }
+[ -f "$FOUNDRY_HOME/$P/features/alpha/runs/summary.md" ] && break; sleep 1; done
 [ -f "$FOUNDRY_HOME/$P/features/alpha/runs/summary.md" ] || { echo "FAIL: no summary for alpha"; exit 1; }
 [ "$(grep -c "restarted with" "$FOUNDRY_HOME/$P/dispatch.log")" = 2 ] || { echo "FAIL: expected both crashed builders to be restarted"; exit 1; }
 jq -e '[.features[] | .round] | add == 1' "$FOUNDRY_HOME/$P/board.json" >/dev/null || { echo "FAIL: expected exactly one review fix round"; exit 1; }

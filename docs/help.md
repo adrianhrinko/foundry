@@ -89,6 +89,8 @@ ask for one in words and the lead gives you the command.
 
 - **Board** (`board` tab): newest tickets on top. Click one for its page: **Brief** (the spec or idea), **Tasks** (a menu of
   the tasks on the left; the chosen one in detail: state, fix rounds, commit, acceptance criteria, checks, files), **Overview** (summary: changes, checks, agent review, decisions, effort) and **Activity**.
+  A **Needs you** strip above the columns lists every feature waiting on you and every agent blocked or crashed, one line
+  each; click one to open its feature. To hear about them away from Herdr, turn on `[notify]` (see Settings).
   Buttons by state: **Spec in lead** (idea) · **Plan in lead** (specced) · **Approve plan** (the tasks on the Tasks tab,
   the architect's or your own from Edit) · **Start** (only when it doesn't start by itself, or is held: "Start anyway") ·
   **Edit** · **Review** · **Merge** (click twice) · **Try** (asks how, when the app has several targets) · **Editor** · **Builder** · **Auto-merge**.
@@ -130,6 +132,7 @@ ask for one in words and the lead gives you the command.
 | `[learn] max_kb` | Size cap for `learnings.md` (default 12): the learn job merges and drops old entries to stay under it. |
 | `[run] auto_start` | `true` (default): Ready features start by themselves, in order; one that shares files with work in progress waits. `false`: you start them. |
 | `[dispatch] stall_minutes` | `45` (default): a building feature with no report for this long, while none of its agents is working, is flagged once (board note + *blocked*); `0` turns it off. |
+| `[notify] desktop`, `command` | Off by default. When the dispatcher flags you (needs you, an agent blocked or crashed, ready for your review): `desktop = true` shows a desktop notification (macOS; `notify-send` on Linux); `command` runs with the text in `$FOUNDRY_MESSAGE` (and `$FOUNDRY_PROJECT`), e.g. a push to your phone. The same text isn't repeated within 10 min. |
 
 Auto-merge happens only when: the agent review approves, all checks pass, no agent decisions or disputes, ≤ 1 fix round,
 ≤ `max_lines`, nothing in `review_paths` touched. Otherwise the feature waits for you, with the reason.

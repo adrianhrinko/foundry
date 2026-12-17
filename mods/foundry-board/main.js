@@ -593,12 +593,32 @@ export default class FoundryBoard extends View {
     return v_flex().size_full().child(this.header(f, t)).child(v_flex().flex_1().min_h(0).child(body));
   }
 
+  // "Needs you": features waiting on you and agents blocked/crashed (board.attention), one line each, above the board.
+  // An agent's feature is the slug after its role (builder-<slug>); clicking a line opens that feature.
+  needsYou(all) {
+    const items = all.filter((f) => f.state === "needs-you").map((f) => ({ f, text: `${f.title}: ${f.attention || "needs you"}` }));
+    for (const [agent, status] of Object.entries(this.board.attention || {})) {
+      const f = all.find((x) => agent.endsWith(`-${x.slug}`) && /^(builder|reviewer|architect|researcher)-/.test(agent));
+      const what = status === "blocked" ? "waiting for you (permission or question)" : status;
+      items.push({ f, key: agent, text: `${agent} ${what}` });
+    }
+    return items;
+  }
+
+  needsYouStrip(items, t) {
+    return v_flex().flex_none().px(14).py(6).gap(2).border_b(1).border_color(t.border)
+      .children(items.map((x, i) => div().id(`needs-${x.key ?? x.f.slug}-${i}`).min_w(0).truncate().text_size(12).text_color(t.blocked)
+        .when(Boolean(x.f), (el) => el.cursor_pointer().hover((h) => h.bg(t.hover)).on_click((_e, ecx) => this.openPage(ecx, x.f)))
+        .child(`⚠ ${x.text}`)));
+  }
+
   render(cx) {
     const t = theme();
     if (!this.board) return div().p(16).text_color(t.muted).child(`No board at ${this.dir}. Run /fy:setup.`);
     const f = this.page && this.board.features[this.page];
     if (f) return v_flex().size_full().bg(t.background ?? t.chrome).child(this.pageView(f, t));
     const all = Object.values(this.board.features);
+    const needs = this.needsYou(all);
     return v_flex().size_full().bg(t.background ?? t.chrome)
       .child(h_flex().flex_none().px(14).py(9).gap(10).items_center().flex_wrap().border_b(1).border_color(t.border)
         .child(h_flex().rounded(6).border_1().border_color(t.border).overflow_hidden().children([["board", "Board"], ["graph", "Graph"]].map(([id, label]) =>
@@ -612,6 +632,7 @@ export default class FoundryBoard extends View {
           (_e, ecx) => { this.showDone = !this.showDone; ecx.notify(); })))
         .when(this.hasApp, (el) => el.child(this.tryMenu({ slug: "main" }, t)))
         .when(this.hasDeploy, (el) => el.child(this.deployMenu(t))))
+      .when(needs.length > 0, (el) => el.child(this.needsYouStrip(needs, t)))
       .child(this.view === "graph" ? this.graphView(t) : this.groupByEpic && all.some((x) => x.epic) ? this.lanesView(t) : this.boardView(t));
   }
 }

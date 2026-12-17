@@ -13,6 +13,7 @@ import { mainRepo, loadConfig, runMain } from './lib/common.mjs';
 import { withBoard, readBoard, inboxFile, projectDir, featureDir, baseOf } from './lib/store.mjs';
 import { parseReport, applyEvent, reconcile, attentionState } from './lib/rules.mjs';
 import { effort, effortLines } from './lib/usage.mjs';
+import { notifier } from './lib/notify.mjs';
 
 const S = import.meta.dirname;
 const repo = mainRepo();
@@ -31,6 +32,7 @@ const paint = (text) => text
   .replace(/\b((?:(?:builder|reviewer|architect|researcher)-[\w-]+)|verify|check|merge)\b/g, `${C.magenta}$1${C.reset}`)
   .replace(/(#\d+)/g, `${C.bold}$1${C.reset}`)
   .replace(/\b(pass|PASS)\b/g, `${C.green}$1${C.reset}`).replace(/\b(fail|FAIL|blockers?)\b/g, `${C.red}$1${C.reset}`);
+const notify = notifier(project, () => cfg, (t, m) => log(t, m)); // [notify]: your desktop and/or a command of yours
 function log(text, mark = '·') {
   const col = MARK[mark] || '';
   console.log(`${C.dim}${ts()}${C.reset} ${col}${mark}${C.reset} ${mark === '⚠' ? `${C.yellow}${text}${C.reset}` : paint(text)}`);
@@ -120,7 +122,7 @@ function execute(a) {
 async function perform(a) {
   switch (a.do) {
     case 'log': return log(a.text);
-    case 'notify': return log(a.text, '⚠');
+    case 'notify': notify(a.text); return log(a.text, '⚠');
     case 'job': {
       const r = await run(path.join(S, 'job'), [a.role, a.kind, a.slug, '--agent', a.agent, '--write-only', ...a.args]);
       if (r.code) return log(`job ${a.agent} ${a.kind} ${a.slug} failed: ${r.out}`, '✗');

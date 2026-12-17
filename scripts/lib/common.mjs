@@ -79,6 +79,8 @@ export function loadConfig(repo) {
 //   [ports]   stride = 100  NAME = base port, e.g. FIRESTORE_PORT = 8080   optional: each feature in progress gets a slot
 //             (1, 2, …; the main checkout is 0) and worktree_setup, checks, verify, its crew and try get env
 //             FOUNDRY_SLOT plus NAME = base + slot × stride, so parallel features don't fight over ports
+//   [notify]  desktop = false   true: a desktop notification when you're needed (macOS, or notify-send on Linux)
+//             command = ""      run with the text in env FOUNDRY_MESSAGE (and FOUNDRY_PROJECT), e.g. a push to your phone
 export function normalizeConfig(raw) {
   const cfg = { base_branch: 'main', worktree_setup: [], max_fix_rounds: 2, builders: 2, ...raw };
   if (!raw.checks) {
@@ -137,6 +139,10 @@ export function normalizeConfig(raw) {
   if (!(Number.isFinite(cfg.dispatch.stall_minutes) && cfg.dispatch.stall_minutes >= 0)) fail('.foundry.toml: [dispatch] stall_minutes must be a number ≥ 0 (0 = off)');
   cfg.learn = { max_kb: 12, ...(raw.learn || {}) };
   if (!(typeof cfg.learn.max_kb === 'number' && cfg.learn.max_kb > 0)) fail('.foundry.toml: [learn] max_kb must be a positive number');
+  // [notify]: off by default; the dispatcher's "needs you" lines also go to your desktop and/or a command of yours.
+  cfg.notify = { desktop: false, command: '', ...(raw.notify || {}) };
+  if (typeof cfg.notify.desktop !== 'boolean') fail('.foundry.toml: [notify] desktop must be true or false');
+  if (typeof cfg.notify.command !== 'string') fail('.foundry.toml: [notify] command must be a command string');
   return cfg;
 }
 
