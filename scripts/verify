@@ -4,6 +4,7 @@
 // Checks listed in [lock].checks run under the machine-wide lock [lock].name (shared with /fy:try),
 // so they never collide with an app you are running. All checks run even after a failure.
 // Writes <feature>/runs/evidence.md (+ runs/verify/<check>.log), prints one line, exits 1 on failure.
+// [verify] artifacts (globs in the worktree, e.g. e2e screenshots) are copied to runs/verify/artifacts/ and listed.
 import path from 'node:path';
 import { fail, mainRepo, loadConfig, runMain, slotEnv } from './lib/common.mjs';
 import { readBoard, feature, featureDir } from './lib/store.mjs';
@@ -19,7 +20,7 @@ runMain(async () => {
   if (!Object.keys(cfg.checks).length) fail('no [checks] configured in .foundry.toml');
   const runs = path.join(featureDir(project, slug), 'runs');
   const r = await runChecks({ cfg, project, dir: wt, evidence: path.join(runs, 'evidence.md'), logDir: path.join(runs, 'verify'),
-    title: `Verify · ${slug}`, what: `verify ${slug}`, env: slotEnv(cfg, f.slot) });
+    title: `Verify · ${slug}`, what: `verify ${slug}`, env: slotEnv(cfg, f.slot), artifacts: { globs: cfg.verify.artifacts, dest: path.join(runs, 'verify', 'artifacts') } });
   console.log(`verify ${slug}: ${r.line}`);
   if (!r.pass) process.exitCode = 1;
 });

@@ -120,6 +120,7 @@ ask for one in words and the lead gives you the command.
 | `max_fix_rounds` | Automatic fix rounds before the architect (then you) is asked. |
 | `worktree_setup` | Commands run in each new worktree (copy env files from `$ROOT`, install deps). |
 | `[checks]` | Commands verify runs, in order, for every feature (build included). |
+| `[verify] artifacts` | Paths or globs in the worktree (e.g. `["e2e/screenshots/**", "playwright-report/**"]`) that verify copies to the feature's `runs/verify/artifacts/` after the checks, listed in the evidence and the review summary. Each run replaces the last one's. |
 | `[app] run`, `ready`, `ports`, `prepare` | Your dev command for `/fy:try`; agents never run the app. `prepare`: runs first in the app tab (e.g. a native dev build); the app starts only if it passes. Both get `$ROOT` (main checkout) and `$HOST_IP` (this machine's LAN address). `ports`: whatever listens on them is stopped before it starts (leftovers, apps started by hand); the tab warns if one goes down. |
 | `[app.targets.<name>]` | Ways to run the app (`label`, plus any `[app]` key to override, and `env = ["KEY=value"]` with `$ROOT`/`$HOST_IP`). The first is the default; **Try** on the board asks which one. E.g. `sim` and `device` with `env = ["EXPO_PUBLIC_EMULATOR_HOST=$HOST_IP"]` so a phone reaches the emulators on this machine. |
 | `[deploy] run`, `prepare`, `env`, `checks`, `confirm` | Optional; without it there is no deploy anywhere. Your deploy command (gets `$ROOT`, `$SHA`, `$TARGET`, `$BRANCH`, `$HOST_IP`); `checks` = names from `[checks]` run first; `confirm` (default `true`) = a second click. Runs in your main checkout when it's clean at that commit, else in a throwaway worktree (`worktree_setup` first). History: `~/.foundry/<project>/deploys.jsonl`, outside git. Crew agents never deploy. |
@@ -138,6 +139,11 @@ ask for one in words and the lead gives you the command.
 
 Auto-merge happens only when: the agent review approves, all checks pass, no agent decisions or disputes, ≤ 1 fix round,
 ≤ `max_lines`, nothing in `review_paths` touched. Otherwise the feature waits for you, with the reason.
+
+**End-to-end checks.** An e2e suite (Playwright, Maestro, Detox, Cypress, …) is just another `[checks]` entry: verify runs
+it as a script, so agents still never start the app or click through it. If it needs fixed ports, an emulator or a
+local DB, list it in `[lock] checks` so it waits for your running app instead of clashing. Point `[verify] artifacts`
+at its screenshots or report to have them next to the review summary.
 
 ## The crew
 

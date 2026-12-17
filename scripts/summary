@@ -36,6 +36,8 @@ runMain(() => {
     out.push('', `### Checks: ${result}`, table);
     const app = text.split(/^## app\s*$/m)[1]?.trim();
     if (app) out.push('', `App: ${app.split('\n').slice(0, 6).join(' ')}`);
+    const files = (text.split(/^## artifacts\s*$/m)[1] || '').split(/^## /m)[0].split('\n').filter((l) => l.startsWith('- '));
+    if (files.length) out.push('', `Artifacts (${files.length}):`, ...files.slice(0, 20), ...(files.length > 20 ? [`- … ${files.length - 20} more`] : []));
   }
 
   const review = path.join(runs, 'review.md');

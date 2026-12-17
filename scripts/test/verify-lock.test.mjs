@@ -138,3 +138,27 @@ test('check: acceptance commands matching [lock] acceptance wait for the lock; o
   assert.equal(fs.existsSync(path.join(env.FOUNDRY_HOME, 'locks', 'emu-test')), false, 'lock released');
   assert.throws(() => normalizeConfig(parseToml('[lock]\nacceptance = "emulators:exec"\n')), /acceptance must be a list/);
 });
+
+test('[verify] artifacts: what the checks leave behind is kept, listed in the evidence and the summary', () => {
+  const toml = path.join(repo, '.foundry.toml');
+  const orig = fs.readFileSync(toml, 'utf8');
+  fs.writeFileSync(toml, '[checks]\ne2e = "mkdir -p shots/a && echo p > shots/a/one.png && echo t > shots/a/skip.txt && echo r > report.txt"\n[verify]\nartifacts = ["shots/**/*.png", "./report.txt", "missing/**"]\n');
+  try {
+    const r = sh(`${S}/verify`, ['v'], wt());
+    assert.equal(r.code, 0, r.err);
+    const runs = path.join(env.FOUNDRY_HOME, 'svc', 'features', 'v', 'runs');
+    const dest = path.join(runs, 'verify', 'artifacts');
+    assert.ok(fs.existsSync(path.join(dest, 'shots', 'a', 'one.png')));
+    assert.ok(fs.existsSync(path.join(dest, 'report.txt')));
+    assert.ok(!fs.existsSync(path.join(dest, 'shots', 'a', 'skip.txt')), 'only what the globs match');
+    const ev = fs.readFileSync(path.join(runs, 'evidence.md'), 'utf8');
+    assert.match(ev, /## artifacts\n2 file\(s\) in [^\n]+:\n- [^\n]+one\.png\n- [^\n]+report\.txt/);
+    assert.match(sh(`${S}/summary`, ['v']).out, /Artifacts \(2\):\n- \S+one\.png\n- \S+report\.txt/);
+    fs.rmSync(path.join(wt(), 'shots'), { recursive: true });
+    fs.writeFileSync(toml, '[checks]\nlint = "true"\n[verify]\nartifacts = ["shots/**"]\n');
+    sh(`${S}/verify`, ['v'], wt());
+    assert.ok(!fs.existsSync(path.join(dest, 'shots')), 'a new run drops the last one\'s artifacts');
+    assert.match(fs.readFileSync(path.join(runs, 'evidence.md'), 'utf8'), /none matched shots\/\*\*/);
+  } finally { fs.writeFileSync(toml, orig); }
+  assert.throws(() => normalizeConfig(parseToml('[verify]\nartifacts = "shots"\n')), /artifacts must be a list/);
+});

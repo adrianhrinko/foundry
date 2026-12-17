@@ -2,13 +2,40 @@
 // worktree) and scripts/merge ([merge] verify: the merged result, before the base branch moves).
 // Checks listed in [lock].checks run under the machine-wide lock [lock].name. All checks run even after a failure.
 // Writes <evidence> (markdown) and <logDir>/<check>.log; returns { pass, rows, line }.
+// artifacts: { globs, dest } copies what the checks left behind (screenshots, reports) to dest, listed in the evidence.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { git } from './common.mjs';
 import { waitLock, unlock } from './lock.mjs';
+import { globToRegExp } from './policy.mjs';
 
-export async function runChecks({ cfg, project, dir, evidence, logDir, title, what, env = {} }) {
+const MAX_ARTIFACTS = 200;
+
+// Files under dir matching any glob (relative to dir; a plain path = that file, or everything under that folder).
+// Walks only each glob's fixed leading folder, so node_modules and the like are never scanned.
+export function findArtifacts(dir, globs) {
+  const found = new Set();
+  for (const glob of globs) {
+    const parts = glob.replace(/^\.\//, '').split('/');
+    const wild = parts.findIndex((p) => p.includes('*'));
+    const fixed = (wild < 0 ? parts : parts.slice(0, wild)).join('/');
+    const re = glob.includes('*') ? globToRegExp(glob.replace(/^\.\//, '')) : null;
+    const root = path.join(dir, fixed);
+    if (!fs.existsSync(root)) continue;
+    const walk = (abs) => {
+      if (found.size >= MAX_ARTIFACTS) return;
+      const st = fs.lstatSync(abs); // symlinks skipped: no loops, nothing outside the worktree
+      const rel = path.relative(dir, abs);
+      if (st.isDirectory()) { for (const n of fs.readdirSync(abs).sort()) walk(path.join(abs, n)); return; }
+      if (st.isFile() && (!re || re.test(rel))) found.add(rel);
+    };
+    walk(root);
+  }
+  return [...found].slice(0, MAX_ARTIFACTS);
+}
+
+export async function runChecks({ cfg, project, dir, evidence, logDir, title, what, artifacts, env = {} }) {
   const checks = Object.entries(cfg.checks);
   fs.mkdirSync(logDir, { recursive: true });
   const timeout = (cfg.check_timeout_minutes || 30) * 60 * 1000;
@@ -44,6 +71,13 @@ export async function runChecks({ cfg, project, dir, evidence, logDir, title, wh
     `result: ${result}`,
   ];
   if (dirty) md.push('', `warning: uncommitted changes in the worktree:\n${dirty}`);
+  if (artifacts?.globs.length) {
+    fs.rmSync(artifacts.dest, { recursive: true, force: true }); // only this run's
+    const files = findArtifacts(dir, artifacts.globs);
+    for (const rel of files) { fs.mkdirSync(path.dirname(path.join(artifacts.dest, rel)), { recursive: true }); fs.copyFileSync(path.join(dir, rel), path.join(artifacts.dest, rel)); }
+    md.push('', '## artifacts', files.length ? `${files.length} file(s) in ${artifacts.dest}:` : `none matched ${artifacts.globs.join(', ')}`,
+      ...files.map((rel) => `- ${path.join(artifacts.dest, rel)}`));
+  }
   for (const [n, c, tail] of failures) md.push('', `## ${n} failed: \`${c}\``, '```', tail, '```', `full log: ${path.join(logDir, `${n}.log`)}`);
   fs.mkdirSync(path.dirname(evidence), { recursive: true });
   fs.writeFileSync(evidence, md.join('\n') + '\n');
