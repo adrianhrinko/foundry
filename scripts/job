@@ -16,10 +16,18 @@ import { execFileSync } from 'node:child_process';
 import { fail, git, mainRepo, loadConfig, runMain } from './lib/common.mjs';
 import { readBoard, feature, featureDir, waves, baseOf } from './lib/store.mjs';
 import { crewState, alive } from './lib/agents.mjs';
+import { filterLearnings } from './lib/learnings.mjs';
 
 const S = import.meta.dirname;
 const BOARD = path.join(S, 'board');
 const KINDS = { builder: ['build', 'fix', 'sync'], reviewer: ['review'], architect: ['plan', 'resolve', 'learn'], researcher: ['research'] };
+
+const scopeOf = (f, ids) => [...new Set(ids.flatMap((id) => f.tasks[id]?.contract?.files || []))];
+const kb = (file) => (fs.existsSync(file) ? Math.ceil(fs.statSync(file).size / 1024) : 0);
+function changedFiles(wt, base) {
+  if (!wt) return null;
+  try { const l = git(['diff', '--name-only', `${base}...HEAD`], wt).split('\n').filter(Boolean); return l.length ? l : null; } catch { return null; }
+}
 
 runMain(() => {
   const argv = process.argv.slice(2);
@@ -56,7 +64,19 @@ runMain(() => {
   const research = path.join(fdir, 'research.md');
   if (kind === 'plan' && fs.existsSync(research)) L.push(`research: ${research} (the researcher's spike: build the plan on its findings)`);
   const learnings = path.join(path.dirname(path.dirname(fdir)), 'learnings.md');
-  if (fs.existsSync(learnings) && ['plan', 'review', 'build', 'research'].includes(kind)) L.push(`learnings: ${learnings} (past mistakes in this project: read before you start)`);
+  if (fs.existsSync(learnings) && ['plan', 'review', 'build', 'research'].includes(kind)) {
+    // Only the lessons for the files this job touches (untagged ones always); plan and research get them all.
+    const files = kind === 'review' ? changedFiles(f.worktree, base) || scopeOf(f, tasks) : kind === 'build' ? scopeOf(f, tasks) : null;
+    const all = fs.readFileSync(learnings, 'utf8');
+    const { text, kept, total } = filterLearnings(all, files);
+    if (!files?.length || kept === total) L.push(`learnings: ${learnings} (past mistakes in this project: read before you start)`);
+    else if (!kept) L.push(`learnings: none of the ${total} apply to these files (all: ${learnings})`);
+    else {
+      const mine = path.join(runs, `learnings-${role}.md`);
+      if (!opt.dry) { fs.mkdirSync(runs, { recursive: true }); fs.writeFileSync(mine, text); }
+      L.push(`learnings: ${mine} (${kept} of ${total} past mistakes, the ones for these files: read before you start)`, `all learnings: ${learnings}`);
+    }
+  }
   const R = [];
 
   if (role === 'builder') {
@@ -106,13 +126,20 @@ runMain(() => {
       'platform and account constraints, the code it touches), test each for real, and write research.md with a verdict.');
     R.push(`when done: ${report(`researched ${slug}: <go|caveats|blocked> → ${research}`)}`);
   } else if (kind === 'learn') {
+    const feedback = path.join(path.dirname(path.dirname(fdir)), 'foundry-feedback.md');
     L.push('', `Do: learn from ${slug} (merged). Evidence: ${runs} (check logs, review*.md, evidence.md, feedback*.md,`,
       `resolution.md files), the board's decisions and notes (${BOARD} feature get ${slug}), and the merged diff if useful`,
-      `(git log -p ${cfg.base_branch} --merges -1 --grep ${slug}). Update ${learnings}: at most 3 new entries, each`,
-      '`- **What**: … · **Why**: … · **Prevention**: …` (one line, specific to this codebase, phrased as a rule for next time).',
-      'Merge with an existing entry instead of repeating it. Keep the file under ~60 entries: drop ones that no longer apply.',
-      'Nothing general or obvious ("write tests") and nothing about this feature only: lessons that change how the next feature is planned, built or reviewed.');
-    R.push(`when done: ${report(`learned ${slug}: <n> new, <m> merged`)}`);
+      `(git log -p ${cfg.base_branch} --merges -1 --grep ${slug}).`,
+      'Sort each lesson into exactly one place:',
+      `- a flaw in foundry itself (its contracts, checks, scripts or prompts; it would bite any project) → append one line to ${feedback}`,
+      `- an open bug or known gap in this project → a backlog idea, not a learning: ${BOARD} feature add <slug> --title "…", then ${BOARD} note <slug> "<what, where, how to fix>" --from architect`,
+      `- something a script could check (lint rule, test, grep in [checks]) → a backlog idea titled "Add a check for …", the same way`,
+      `- guidance for planning, building or reviewing → ${learnings}, at most 3 new entries, each one line:`,
+      '  `- [paths: glob, glob] **What**: … · **Why**: … · **Prevention**: …` with the repo paths it applies to (`src/auth/**`);',
+      '  leave out the tag only when it applies everywhere. Merge with an existing entry instead of repeating it.',
+      `Keep ${learnings} under ${cfg.learn.max_kb} KB (now ${kb(learnings)} KB): when over, merge and drop old entries until it fits.`,
+      'Nothing general or obvious ("write tests") and nothing about this feature only.');
+    R.push(`when done: ${report(`learned ${slug}: <n> new, <m> merged, <b> to the backlog, <f> foundry feedback`)}`);
   } else {
     if (!opt.target) fail('resolve needs --target');
     const res = path.join(runs, opt.target, 'resolution.md');

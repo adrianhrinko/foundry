@@ -34,7 +34,7 @@ a crew of Claude agents in Herdr builds, checks and reviews it in between.
      └── Merge ─────────────────────────────────────────────────────────────────┤
                                                                                 ▼
  DONE: merged into the base branch · space, worktree and branch removed · other features sync ·
-       next queued feature starts · lessons → learnings.md (if it needed fixes) · /fy:undo to revert
+       next queued feature starts · lessons sorted: learnings.md, backlog ideas, foundry feedback (if it needed fixes) · /fy:undo to revert
 ```
 
 **Order.** A feature can come after others (`after`) and belong to an epic (`epic`, just a name); the lead proposes
@@ -82,7 +82,7 @@ ask for one in words and the lead gives you the command.
 | `/fy:undo <slug>` | Reverts a merged feature with a new commit and puts it back in Ideas. |
 | **When something needs you** | |
 | `/fy:decide [slug]` | Shows what was escalated to you, with options; turns your choice into the next step. |
-| `/fy:learn [slug]` | Shows `learnings.md`, or queues the architect to learn from a feature. |
+| `/fy:learn [slug]` | Shows `learnings.md`, or queues the architect to learn from a feature. It sorts each lesson: a flaw in foundry → `foundry-feedback.md` (`/fy:status` mentions it); an open bug, or something a script could check → a backlog idea; real guidance → `learnings.md`, tagged `[paths: …]` with the files it applies to. Each build and review job gets only the entries for its files (untagged ones always); plan and research get all. |
 | `/fy:help [topic]` | This page (topics: process, commands, review, settings, crew, files, trouble). |
 
 ## Review
@@ -126,6 +126,7 @@ ask for one in words and the lead gives you the command.
 | `[review] depth`, `editor` | `auto` (by lane) · `basic` · `deep`; editor for "Editor". |
 | `[merge] auto` | `never` (default) · `quick` · `always`: which features may merge without your review. |
 | `[merge] max_lines`, `review_paths`, `push` | Guardrails for auto-merge (size, sensitive paths); push the base branch after merges. |
+| `[learn] max_kb` | Size cap for `learnings.md` (default 12): the learn job merges and drops old entries to stay under it. |
 | `[run] auto_start` | `true` (default): Ready features start by themselves, in order; one that shares files with work in progress waits. `false`: you start them. |
 | `[dispatch] stall_minutes` | `45` (default): a building feature with no report for this long, while none of its agents is working, is flagged once (board note + *blocked*); `0` turns it off. |
 
@@ -153,7 +154,7 @@ Your answers are recorded as decisions and show up in the review summary.
 ## Files
 
 - `.foundry.toml` (in your repo): settings.
-- `~/.foundry/<project>/`: `board.json` (backlog and state), `crew.json`, `dispatch.log`, `learnings.md`,
+- `~/.foundry/<project>/`: `board.json` (backlog and state), `crew.json`, `dispatch.log`, `learnings.md`, `foundry-feedback.md`,
   `features/<slug>/` (spec, plan (waves and a task index), tasks/T<n>.md (one contract each), jobs, runs: check logs, review, evidence, summary, your reviews and the answers).
 - `~/.herdr/worktrees/<repo>/foundry-<slug>`: each feature's worktree (removed after merge).
 - `docs/foundry/<slug>/` on the feature branch: its spec, plan and task files, merged with it.

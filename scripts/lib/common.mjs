@@ -74,6 +74,7 @@ export function loadConfig(repo) {
 //             confirm = true (default; false: no second click)   optional: without it there is no deploy anywhere
 //   [dispatch] stall_minutes = 45   a building feature with no report for this long (and no agent working) is flagged once; 0 = off
 //   [deploy.targets.<name>]  label = "…" plus any [deploy] key (staging, prod…); the first one is the default
+//   [learn]   max_kb = 12   learnings.md size cap; the architect's learn job merges and prunes entries to stay under it
 export function normalizeConfig(raw) {
   const cfg = { base_branch: 'main', worktree_setup: [], max_fix_rounds: 2, builders: 2, ...raw };
   if (!raw.checks) {
@@ -121,6 +122,8 @@ export function normalizeConfig(raw) {
   if (typeof cfg.run.auto_start !== 'boolean') fail('.foundry.toml: [run] auto_start must be true or false');
   cfg.dispatch = { stall_minutes: 45, ...(raw.dispatch || {}) };
   if (!(Number.isFinite(cfg.dispatch.stall_minutes) && cfg.dispatch.stall_minutes >= 0)) fail('.foundry.toml: [dispatch] stall_minutes must be a number ≥ 0 (0 = off)');
+  cfg.learn = { max_kb: 12, ...(raw.learn || {}) };
+  if (!(typeof cfg.learn.max_kb === 'number' && cfg.learn.max_kb > 0)) fail('.foundry.toml: [learn] max_kb must be a positive number');
   return cfg;
 }
 

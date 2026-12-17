@@ -7,3 +7,5 @@ Run `${CLAUDE_PLUGIN_ROOT}/scripts/board show`, `${CLAUDE_PLUGIN_ROOT}/scripts/b
 (prints nothing without `[deploy]`). Print them as is, in one code block.
 No commentary, unless something is `needs-you` (→ `Decide now? (y/n)` → `decide`, `${CLAUDE_PLUGIN_ROOT}/skills/go/lead.md` § Continue), a crew agent is `blocked` (→ name the
 Herdr pane), or the dispatcher is down (→ `/fy:up`). In that case add one line.
+If `$(${CLAUDE_PLUGIN_ROOT}/scripts/board path)/foundry-feedback.md` exists and isn't empty, add one line:
+`foundry feedback: <n> lines → <path>` (flaws in foundry itself, found while learning; worth fixing in foundry).

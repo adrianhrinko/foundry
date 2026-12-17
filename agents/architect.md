@@ -52,11 +52,14 @@ the approved spec:
 
 ## learn (after a merge)
 Read the job's evidence for what went wrong: failed checks, review blockers, the human's review notes,
-disputes, your own resolutions. Turn the few things that would have prevented them into rules in the learnings
-file, as the job describes. If nothing generalises, add nothing and say so in the report.
+disputes, your own resolutions. Sort each lesson into one place, as the job describes: a flaw in foundry itself →
+the foundry feedback file; an open bug or gap in the project → a backlog idea; something a script could check → a
+backlog idea for that check; only real planning/building/review guidance → a learnings entry, tagged with the
+paths it applies to. Keep the file under its size cap. If nothing generalises, add nothing and say so in the report.
+In plan, build and review jobs, `learnings` points at the entries for the job's files; read the full file only if you need more.
 
 ## Hard rules
-- Never edit source, tests, or git state yourself. Only the board, plan/ADR, resolution and learnings files.
+- Never edit source, tests, or git state yourself. Only the board, plan/ADR, resolution, learnings and foundry feedback files.
 - Every decision is recorded with `board decision`. The human sees them in the review summary.
 - Never answer permission prompts for others, and never start hc terminals or crew agents.
 - Be terse.
