@@ -10,8 +10,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { fail, mainRepo, loadConfig, runMain, appTarget, hostIp, expandEnv } from './lib/common.mjs';
-import { projectDir } from './lib/store.mjs';
+import { fail, mainRepo, loadConfig, runMain, appTarget, hostIp, expandEnv, slotEnv, slotPort } from './lib/common.mjs';
+import { projectDir, readBoard, slotOf } from './lib/store.mjs';
 import { tryLock, unlock, holder } from './lib/lock.mjs';
 import { alive, descendants, listening, procTable, stopAll } from './lib/procs.mjs';
 
@@ -36,7 +36,10 @@ runMain(async () => {
   const done = () => { unlock(lock); try { if (JSON.parse(fs.readFileSync(state, 'utf8')).pid === process.pid) fs.rmSync(state); } catch {} };
 
   console.log(dim(`foundry · ${project} · ${slug}${app.name ? ` · ${app.label}` : ''} · ${cwd}`));
-  const ports = app.ports;
+  // [ports]: the feature's slot (main = 0); its env goes to prepare and run, and [ports] base ports in app.ports shift with it.
+  let slot = slug === 'main' ? 0 : null;
+  try { slot = slotOf(readBoard(project), slug); } catch {}
+  const ports = app.ports && app.ports.map((p) => slotPort(cfg, slot, p));
   const busy = listening(ports).filter((x) => x.pid !== process.pid);
   if (busy.length) {
     for (const x of busy) console.log(dim(`port ${x.port} is taken by pid ${x.pid} (${x.cmd}): stopping it`));
@@ -71,7 +74,7 @@ runMain(async () => {
   process.on('SIGINT', () => {}); // Ctrl+C is for the app; we stay to clean up
   process.on('SIGTERM', () => stop('SIGTERM'));
   process.on('SIGHUP', () => stop('SIGHUP'));
-  const vars = { ...process.env, ROOT: repo, HOST_IP: hostIp() }; // ROOT = main checkout, as for worktree_setup
+  const vars = { ...process.env, ROOT: repo, HOST_IP: hostIp(), ...slotEnv(cfg, slot) }; // ROOT = main checkout, as for worktree_setup
   const env = { ...vars, ...expandEnv(app.env, vars) };
   for (const [k, v] of Object.entries(expandEnv(app.env, vars))) console.log(dim(`${k}=${v}`));
   const exited = (c) => new Promise((res) => c.on('exit', (code, signal) => res(signal || `exit ${code}`)));

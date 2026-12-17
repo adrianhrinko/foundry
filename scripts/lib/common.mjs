@@ -70,11 +70,15 @@ export function loadConfig(repo) {
 //             the first one is the default. None: [app] itself is the only way.
 //   [lock]    name = "…"  checks = ["test"]   machine-wide lock shared by the app and these checks
 //             acceptance = ["emulators:exec"]  task acceptance commands containing any of these take it too (check)
+//             (not needed for ports moved per feature with [ports])
 //   [deploy]  run = "…"  prepare, env (as [app])  checks = ["build"] (names from [checks], run first)
 //             confirm = true (default; false: no second click)   optional: without it there is no deploy anywhere
 //   [dispatch] stall_minutes = 45   a building feature with no report for this long (and no agent working) is flagged once; 0 = off
 //   [deploy.targets.<name>]  label = "…" plus any [deploy] key (staging, prod…); the first one is the default
 //   [learn]   max_kb = 12   learnings.md size cap; the architect's learn job merges and prunes entries to stay under it
+//   [ports]   stride = 100  NAME = base port, e.g. FIRESTORE_PORT = 8080   optional: each feature in progress gets a slot
+//             (1, 2, …; the main checkout is 0) and worktree_setup, checks, verify, its crew and try get env
+//             FOUNDRY_SLOT plus NAME = base + slot × stride, so parallel features don't fight over ports
 export function normalizeConfig(raw) {
   const cfg = { base_branch: 'main', worktree_setup: [], max_fix_rounds: 2, builders: 2, ...raw };
   if (!raw.checks) {
@@ -110,6 +114,15 @@ export function normalizeConfig(raw) {
     if (d.confirm !== undefined && typeof d.confirm !== 'boolean') fail(`.foundry.toml: ${where} confirm must be true or false`);
     if (d.checks !== undefined && !(Array.isArray(d.checks) && d.checks.every((c) => cfg.checks[c]))) fail(`.foundry.toml: ${where} checks must list names from [checks]`);
   }
+  // [ports]: per-feature port slots (slotEnv). None: no slot env anywhere.
+  if (raw.ports) {
+    const { stride = 100, ...vars } = raw.ports;
+    if (!(Number.isInteger(stride) && stride > 0)) fail('.foundry.toml: [ports] stride must be a positive whole number');
+    for (const [k, v] of Object.entries(vars)) {
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k) || !(Number.isInteger(v) && v > 0 && v < 65536)) fail(`.foundry.toml: [ports] ${k} must be NAME = port number`);
+    }
+    cfg.ports = { stride, vars };
+  } else cfg.ports = null;
   cfg.lock = { name: null, checks: [], acceptance: [], ...(raw.lock || {}) };
   if (!(Array.isArray(cfg.lock.acceptance) && cfg.lock.acceptance.every((x) => typeof x === 'string' && x.trim()))) fail('.foundry.toml: [lock] acceptance must be a list of command fragments');
   if ((cfg.lock.checks.length || cfg.lock.acceptance.length) && !cfg.lock.name) cfg.lock.name = 'default';
@@ -158,6 +171,21 @@ export function hostIp() {
   const pick = nets.find((x) => /^(en|eth|wl)/.test(x.n)) || nets[0];
   return pick ? pick.ip : '127.0.0.1';
 }
+
+// Env for a port slot ([ports]): FOUNDRY_SLOT and each NAME = base + slot × stride. No [ports] or no slot: {}.
+export function slotEnv(cfg, slot) {
+  if (!cfg.ports || slot == null) return {};
+  const env = { FOUNDRY_SLOT: String(slot) };
+  for (const [k, base] of Object.entries(cfg.ports.vars)) {
+    const port = base + slot * cfg.ports.stride;
+    if (port >= 65536) fail(`[ports] ${k}: slot ${slot} gives port ${port}, above 65535 (lower stride or base)`);
+    env[k] = String(port);
+  }
+  return env;
+}
+
+// A port of the main checkout moved to a slot: a [ports] base port shifts, any other port stays.
+export const slotPort = (cfg, slot, port) => (cfg.ports && slot && Object.values(cfg.ports.vars).includes(port) ? port + slot * cfg.ports.stride : port);
 
 // Expands $NAME / ${NAME} in "KEY=value" entries, from vars.
 export function expandEnv(entries = [], vars) {

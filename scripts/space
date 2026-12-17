@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { fail, mainRepo, loadConfig, runMain } from './lib/common.mjs';
+import { fail, mainRepo, loadConfig, runMain, slotEnv } from './lib/common.mjs';
 import { readBoard, feature } from './lib/store.mjs';
 import { hc, hcJson, alive, herdr, herdrSpaces, spaceByFolder, projectSpace, crewState, agentArgv, label, termName, roleOf } from './lib/agents.mjs';
 
@@ -36,7 +36,7 @@ runMain(() => {
     if (role === 'builder' && !f.worktree) fail(`${slug} has no worktree`);
     const own = !inProject && f.worktree;
     const cwd = own ? f.worktree : repo;
-    const argv = agentArgv({ agent, project, repo, cfg, first: first ? `job ${first}` : null });
+    const argv = agentArgv({ agent, project, repo, cfg, first: first ? `job ${first}` : null, env: slotEnv(cfg, f.slot) });
     let t = null, space = own ? spaceByFolder(f.worktree) : projectSpace(repo);
     const name = own ? role : `${role} · ${slug}`;
     if (space) t = herdr(['do', 'tab.new', '--space', space.id, '--name', name, '--folder', cwd, '--argv', JSON.stringify(argv), '--focus', 'false'])?.terminal || null;

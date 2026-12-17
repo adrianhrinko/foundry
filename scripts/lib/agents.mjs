@@ -86,9 +86,10 @@ export function crewEnv() {
 }
 
 // argv for a crew agent. The crew can be swapped for a test double with FOUNDRY_CREW_CMD (JSON argv).
-export function agentArgv({ agent, project, repo, cfg, first }) {
+// env: extra variables for this agent (its feature's port slot).
+export function agentArgv({ agent, project, repo, cfg, first, env: extra = {} }) {
   const role = roleOf(agent);
-  const env = ['env', `FOUNDRY_AGENT=${agent}`, ...crewEnv()];
+  const env = ['env', `FOUNDRY_AGENT=${agent}`, ...crewEnv(), ...Object.entries(extra).map(([k, v]) => `${k}=${v}`)];
   if (process.env.FOUNDRY_CREW_CMD) return [...env, ...JSON.parse(process.env.FOUNDRY_CREW_CMD), ...(first ? [first] : [])];
   const a = [...env, 'claude', '--agent', `fy:${role}`, '--permission-mode', 'auto',
     '--settings', renderSettings(project, repo)]; // no --add-dir: it asks for folder trust every session; allow rules cover the worktrees

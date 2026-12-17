@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fail, git, mainRepo, loadBoard, loadConfig, foundryHome, runMain } from './lib/common.mjs';
+import { fail, git, mainRepo, loadBoard, loadConfig, foundryHome, runMain, slotEnv } from './lib/common.mjs';
 import { baseOf } from './lib/store.mjs';
 import { waitLock, unlock } from './lib/lock.mjs';
 
@@ -44,7 +44,7 @@ runMain(async () => {
       });
       if (!ok) { section(`acceptance: ${cmd} → lock timeout`, waited); fails.push(`acceptance "${cmd}": lock "${cfg.lock.name}" stayed busy`); continue; }
     }
-    const r = spawnSync(cmd, { cwd: wt, shell: true, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    const r = spawnSync(cmd, { cwd: wt, shell: true, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, ...slotEnv(cfg, f.slot) } });
     if (locked) unlock(cfg.lock.name);
     const out = `${waited}${r.stdout || ''}${r.stderr || ''}`.split('\n').slice(-80).join('\n');
     section(`acceptance: ${cmd} → exit ${r.status}`, out);

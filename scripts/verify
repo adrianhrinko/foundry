@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fail, git, mainRepo, loadConfig, runMain } from './lib/common.mjs';
+import { fail, git, mainRepo, loadConfig, runMain, slotEnv } from './lib/common.mjs';
 import { readBoard, feature, featureDir } from './lib/store.mjs';
 import { waitLock, unlock } from './lib/lock.mjs';
 
@@ -37,7 +37,7 @@ runMain(async () => {
       if (!ok) { rows.push([name, cmd, 'lock timeout', '-']); failures.push([name, cmd, `lock "${cfg.lock.name}" stayed busy`]); continue; }
     }
     const t0 = Date.now();
-    const r = spawnSync(cmd, { cwd: wt, shell: true, encoding: 'utf8', timeout, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, CI: '1' } });
+    const r = spawnSync(cmd, { cwd: wt, shell: true, encoding: 'utf8', timeout, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, CI: '1', ...slotEnv(cfg, f.slot) } });
     if (locked) unlock(cfg.lock.name);
     const secs = Math.round((Date.now() - t0) / 1000);
     const out = `${r.stdout || ''}${r.stderr || ''}`;

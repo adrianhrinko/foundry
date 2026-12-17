@@ -3,14 +3,14 @@
 //   worktree create <slug>   branch foundry/<slug> from base_branch (or from the predecessor's branch it is
 //                            stacked on while that isn't merged) at
 //                            ~/.herdr/worktrees/<repo>/foundry-<slug>, runs worktree_setup
-//                            (env ROOT = main checkout), records branch + worktree on the board
+//                            (env ROOT = main checkout, plus the feature's port slot env), records branch + worktree
 //   worktree remove <slug>   removes the worktree (refuses if it has uncommitted changes); keeps the branch
 //   worktree path <slug>
 import fs from 'node:fs';
 import path from 'node:path';
 import { execSync, execFileSync } from 'node:child_process';
-import { fail, git, mainRepo, loadConfig, worktreesHome, foundryHome, runMain } from './lib/common.mjs';
-import { readBoard, baseOf } from './lib/store.mjs';
+import { fail, git, mainRepo, loadConfig, worktreesHome, foundryHome, runMain, slotEnv } from './lib/common.mjs';
+import { readBoard, baseOf, slotOf } from './lib/store.mjs';
 
 const BOARD = path.join(import.meta.dirname, 'board');
 
@@ -36,12 +36,12 @@ runMain(() => {
   const cfg = loadConfig(repo);
   const exists = git(['branch', '--list', branch], repo);
   fs.mkdirSync(path.dirname(dir), { recursive: true });
-  let from = cfg.base_branch;
-  try { const b = readBoard(name); if (b.features[slug]) from = baseOf(b, b.features[slug], cfg.base_branch); } catch {}
+  let from = cfg.base_branch, slot = null;
+  try { const b = readBoard(name); if (b.features[slug]) { from = baseOf(b, b.features[slug], cfg.base_branch); slot = slotOf(b, slug); } } catch {}
   git(exists ? ['worktree', 'add', dir, branch] : ['worktree', 'add', '-b', branch, dir, from], repo);
   for (const step of cfg.worktree_setup) {
     process.stderr.write(`setup: ${step}\n`);
-    try { execSync(step, { cwd: dir, stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, ROOT: repo } }); }
+    try { execSync(step, { cwd: dir, stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, ROOT: repo, ...slotEnv(cfg, slot) } }); }
     catch { fail(`worktree_setup step failed: ${step} (worktree left at ${dir})`); }
   }
   // The approved spec and plan travel with the branch, so they are part of the merge.

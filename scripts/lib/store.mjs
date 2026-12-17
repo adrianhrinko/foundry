@@ -160,6 +160,16 @@ export function depth(b, f, memo = {}) {
 
 // The branch a feature's work is compared against and synced from: its predecessor's while stacked on one that
 // isn't merged yet, else the base branch.
+// Port slots ([ports]): the lowest number ≥ 1 no feature holds. A feature holds its slot from start until it's merged
+// or dropped. The main checkout is slot 0; a feature started without a slot has none (fixed ports, as before).
+export function freeSlot(b) {
+  const used = new Set(Object.values(b.features).map((f) => f.slot).filter((n) => n != null));
+  let n = 1;
+  while (used.has(n)) n += 1;
+  return n;
+}
+export const slotOf = (b, slug) => (slug === 'main' ? 0 : b.features[slug]?.slot ?? null);
+
 export function baseOf(b, f, baseBranch) {
   const p = f.stacked_on && b.features[f.stacked_on];
   return p && p.state !== 'done' && p.branch ? p.branch : baseBranch;

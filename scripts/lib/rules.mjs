@@ -8,7 +8,7 @@
 //          {do:'check', slug, task} · {do:'verify', slug} · {do:'summary', slug} · {do:'automerge', slug} · {do:'restart', agent, slug}
 //          {do:'cleanup', slug, agent} · {do:'stop', agent} · {do:'notify', text} · {do:'log', text}
 import { mergeDecision } from './policy.mjs';
-import { overlapsInProgress, overlapText, blockers, blockerText } from './store.mjs';
+import { overlapsInProgress, overlapText, blockers, blockerText, freeSlot } from './store.mjs';
 
 const ACTIVE = ['building', 'review'];
 
@@ -221,7 +221,7 @@ export function applyEvent(b, ev, ctx) {
     case 'closed': {
       const agent = f.builder;
       f.state = ev.kind === 'merged' ? 'done' : 'dropped';
-      f.phase = null; f.builder = null;
+      f.phase = null; f.builder = null; f.slot = null;
       actions.push({ do: 'cleanup', slug: f.slug, agent });
       actions.push({ do: 'notify', text: `${f.slug} ${ev.kind === 'merged' ? 'merged' : 'dropped'}; its crew stopped, space closed` });
       if (ev.kind === 'merged') for (const o of Object.values(b.features)) if (o !== f && ACTIVE.includes(o.state) && o.builder) o.needs_sync = true;
@@ -270,6 +270,7 @@ export function reconcile(b, ctx) {
     running += 1;
     const agent = `builder-${f.slug}`;
     Object.assign(f, { builder: agent, state: 'building', phase: 'build', round: 0, review: null, qa: null, last_event: new Date(ctx.now ?? Date.now()).toISOString(), stalled: null });
+    if (f.slot == null) f.slot = freeSlot(b); // its own ports while in progress ([ports])
     const fl = inflight(f); fl.builder = 'build';
     for (const t of Object.values(f.tasks)) if (t.state === 'queued') t.state = 'building';
     actions.push({ do: 'start', slug: f.slug, agent });
