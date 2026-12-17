@@ -80,6 +80,18 @@ test('wiring check needs a reference outside the defining file', () => {
   assert.match(sh(`${S}/check`, ['fmt', 'T2'], wt).out, /PASS/);
 });
 
+test('scope warning leaves out the files of the feature\'s other tasks', () => {
+  const wt = sh(`${S}/worktree`, ['path', 'fmt']).out;
+  sh(`${S}/board`, ['task', 'add', 'fmt', 'T3', '--title', 'more', '--contract', JSON.stringify({ files: ['more.js'], acceptance: ['true'] })]);
+  sh(`${S}/board`, ['task', 'add', 'fmt', 'T4', '--title', 'wired', '--contract', JSON.stringify({ files: ['friendly.js', 'main.js'], acceptance: ['true'] })]);
+  fs.writeFileSync(path.join(wt, 'more.js'), 'export const more = 1;\n');
+  g(['add', '.'], wt); g(['commit', '-qm', 'more'], wt);
+  const r = sh(`${S}/check`, ['fmt', 'T3'], wt);
+  assert.match(r.out, /PASS · warn: 1 file\(s\) outside scope/, 'only extra.txt, no other task lists it');
+  const log = fs.readFileSync(path.join(env.FOUNDRY_HOME, 'app', 'features', 'fmt', 'runs', 'T3', 'check.log'), 'utf8');
+  assert.match(log, /## outside scope \(warning\)\nextra\.txt\n/);
+});
+
 test('worktree remove keeps the branch', () => {
   const r = sh(`${S}/worktree`, ['remove', 'fmt']);
   assert.equal(r.code, 0, r.err);

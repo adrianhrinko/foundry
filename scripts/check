@@ -7,7 +7,7 @@
 //   stubs       no added TODO/FIXME/XXX/"not implemented" lines
 //   frozen      no changes to contract.frozen paths (tests the builder must not weaken)
 //   wiring      each contract.wiring symbol appears in a file outside the ones that define it
-//   scope       changes outside contract.files are listed (warning only)
+//   scope       changes outside contract.files (and the feature's other tasks' files) are listed (warning only)
 //   clean       uncommitted changes are listed (warning only)
 // Writes <feature>/runs/<task>/check.log, prints one summary line, exits 1 on failure.
 import fs from 'node:fs';
@@ -72,7 +72,9 @@ runMain(async () => {
   }
 
   if ((c.files || []).length) {
-    const outside = changed.filter((p) => !c.files.some((s) => p === s || p.startsWith(s.replace(/\/?$/, '/'))));
+    // Other tasks of this feature share the branch: their files aren't this task's scope breach.
+    const mine = [...c.files, ...Object.entries(f.tasks).filter(([k]) => k !== id).flatMap(([, o]) => o.contract?.files || [])];
+    const outside = changed.filter((p) => !mine.some((s) => p === s || p.startsWith(s.replace(/\/?$/, '/'))));
     if (outside.length) { warns.push(`${outside.length} file(s) outside scope`); section('outside scope (warning)', outside.join('\n')); }
   }
   const dirty = git(['status', '--porcelain'], wt);
