@@ -341,3 +341,8 @@ test('watchdog: a building feature with no report for stall_minutes, no agent wo
   reconcile(off, ctx({ now: t0, stallMinutes: 0 }));
   assert.deepEqual(notes(reconcile(off, ctx({ now: t0 + 600 * min, stallMinutes: 0 }))), [], '0 = off');
 });
+
+test('lead-only reports (planned, researched, plan-reviewed) parse, so board report accepts them', () => {
+  for (const line of ['planned x: 3 tasks, 2 waves', 'researched x: go → /r.md', 'plan-reviewed x: 1 blockers, 0 should, 2 nits → /p.md'])
+    assert.equal(parseReport(line)?.slug, 'x', line);
+});

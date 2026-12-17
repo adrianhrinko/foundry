@@ -30,7 +30,7 @@ export function parseReport(line) {
   if ((m = s.match(/^mergefail (\S+)(?: (\S+))?/))) return { kind: 'mergefail', slug: m[1], file: m[2] || null };
   if ((m = s.match(/^learned ([^\s:]+)/))) return { kind: 'learned', slug: m[1] };
   if ((m = s.match(/^ready (\S+)$/))) return { kind: 'ready', slug: m[1] }; // from the board: reconcile now
-  if ((m = s.match(/^(planned|researched) ([^\s:]+)/))) return { kind: m[1], slug: m[2] }; // meant for the lead; nothing to route
+  if ((m = s.match(/^(planned|researched|plan-reviewed) ([^\s:]+)/))) return { kind: m[1], slug: m[2] }; // meant for the lead; nothing to route
   return null;
 }
 
@@ -45,7 +45,7 @@ export const REPORT_FORMATS = [
   'checked <slug> <task> pass|fail <log>',
   'conflict <slug>',
   'learned <slug>: …',
-  'planned|researched <slug>: …',
+  'planned|researched|plan-reviewed <slug>: …',
 ];
 
 // Why a parsed report can't be routed against this board, or null. Task-like targets that aren't tasks: fix, sync, verify.
