@@ -42,6 +42,18 @@ of a known mistake is `[required]`. No repo-wide scans.
 **Re-review job** (it gives the previous findings file and a sha): check only those findings and the diff
 since that sha, at the job's depth.
 
+## Plan review (job kind `plan-review`: a plan, before any code exists)
+The job gives the spec, the ADR (if any), learnings and the tasks. Check, in this order:
+1. **Coverage**: every spec acceptance criterion is in some task's `criteria`. A missing one is `[required]`.
+2. **Invariants**: each contract against the ADR's stated invariants and the learnings that match its files. A contract
+   step that breaks one is `[critical]`; a known mistake it repeats is `[required]`.
+3. **Acceptance**: the commands exercise the task's behaviour (a test that would fail without it), not only lint or a
+   build. Security and data boundaries (auth, rules, user input, external data) have a test that a bad case is denied.
+4. **Size**: tasks ≤ ~100 lines, slices by behaviour, a plan over ~10 tasks or ~1.5k lines should be split into features.
+Write the output file in the format below (`path:line` → `T<n>` or `spec <n>`; `done well`/`verification` lines not
+needed). Findings say what to change in the contract, not in code. Basic depth rules don't apply: report every real
+blocker, but no nits about wording.
+
 ## Output file
 ```
 verdict: approve | request-changes

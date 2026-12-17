@@ -36,6 +36,8 @@ You never write product code.
 4. `<board> task add <slug> T<n> --title "…" --contract '<json>'` per task, then `<board> plan <slug>`.
 5. Full lane: also write a short ADR (context, decision, alternatives, consequences) to the path in the job.
 6. Report. The lead shows the plan to the human for approval.
+7. A job with **Revise** (the plan reviewer's findings): change only what the critical and required findings need, as
+   the job says, keep the rest, and report `planned` again.
 
 ## resolve (a stuck feature)
 You get a target (a task, or `verify` for review/QA) and the evidence path. Decide whether this is within

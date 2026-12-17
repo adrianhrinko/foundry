@@ -70,7 +70,7 @@ ask for one in words and the lead gives you the command.
 | `/fy:new [--quick] [--auto-merge] <idea>` | Adds an idea to the backlog. `--quick`: agree a one-task contract now, ready at once. |
 | `/fy:spec <slug>` | Offers to split a big idea into several features, then interviews you (questions with recommended answers, until done or "enough"), writes the spec, asks you to approve. |
 | `/fy:research <slug>` | The researcher runs a tech spike before planning: tries the real external APIs, dependencies and platform limits, and reports go / caveats / blocked. You decide on blockers (spec change, plan anyway, drop). `/fy:plan` runs it by itself when the spec depends on something untried. |
-| `/fy:plan <slug>` | The architect asks about open decisions, splits the spec into vertical slices (each with its spec criteria and checks); you approve or edit; the feature is ready. |
+| `/fy:plan <slug>` | The architect asks about open decisions, splits the spec into vertical slices (each with its spec criteria and checks); with `[plan] critic`, the reviewer checks the plan first; you approve or edit; the feature is ready. |
 | **Run** | |
 | `/fy:run <slug>… [--auto-merge \| --review]` | Queues ready features (refuses while a predecessor isn't merged; asks to build on one in review; warns about file overlaps). Needed only with `auto_start = false`, or to start a held feature anyway. |
 | `/fy:go <change>` | Shortcut: triage → new (+ spec + plan if needed) → run. |
@@ -127,6 +127,7 @@ ask for one in words and the lead gives you the command.
 | `[lock] name`, `checks`, `acceptance` | Machine-wide lock for fixed ports/emulators, shared by `try`, the listed checks and task acceptance commands containing one of the `acceptance` fragments. Not needed for ports you move with `[ports]`. |
 | `[ports] stride`, `NAME = port` | Optional: each feature in progress gets its own ports, so parallel features (and your running app) don't fight over them. A feature takes the lowest free slot (1, 2, …) when it starts and frees it on merge or drop; your main checkout is slot 0. `worktree_setup`, task acceptance, verify, the feature's crew and `/fy:try` get `FOUNDRY_SLOT` and each `NAME` = port + slot × `stride` (default 100). Your commands use those variables: e.g. `FIRESTORE_PORT = 8080` and a `worktree_setup` step that writes the ports from env into the emulator config, or a test script that reads `$FIRESTORE_PORT`. `[app] ports` equal to a `[ports]` port move with the slot. Features started before `[ports]` keep the fixed ports. |
 | `[review] depth`, `editor` | `auto` (by lane) · `basic` · `deep`; editor for "Editor". |
+| `[plan] critic` | `off` (default) · `full` · `all`: after the architect plans, the reviewer checks the plan (every spec criterion covered, ADR invariants and learnings kept, acceptance that tests behaviour, size) before you see it. Critical/required findings go back to the architect once; what's still open is shown with the plan. |
 | `[merge] auto` | `never` (default) · `quick` · `always`: which features may merge without your review. |
 | `[merge] max_lines`, `review_paths`, `push` | Guardrails for auto-merge (size, sensitive paths); push the base branch after merges. |
 | `[learn] max_kb` | Size cap for `learnings.md` (default 12): the learn job merges and drops old entries to stay under it. |

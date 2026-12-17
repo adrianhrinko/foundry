@@ -155,6 +155,25 @@ test('job --dry picks review depth by lane, overridable in .foundry.toml', () =>
   fs.writeFileSync(toml, orig);
 });
 
+test('job --dry renders the plan critic and the architect\'s revise, before any worktree', () => {
+  sh(`${S}/board`, ['feature', 'add', 'crit', '--title', 'Crit', '--lane', 'full']);
+  sh(`${S}/board`, ['task', 'add', 'crit', 'T1', '--title', 't', '--contract', JSON.stringify({ acceptance: ['true'] })]);
+  const fdir = path.join(env.FOUNDRY_HOME, 'app', 'features', 'crit');
+  fs.writeFileSync(path.join(fdir, 'adr.md'), '# ADR\n');
+  const r = sh(`${S}/job`, ['reviewer', 'plan-review', 'crit', '--reply-to', 'lead-1', '--dry']);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /# job · reviewer-crit · plan-review · crit/);
+  assert.match(r.out, /^adr: .*adr\.md/m);
+  assert.match(r.out, /^output: .*runs\/plan-review\.md$/m);
+  assert.match(r.out, /hc send lead-1 "plan-reviewed crit: <B> blockers/);
+  assert.doesNotMatch(r.out, /worktree:/);
+  const a = sh(`${S}/job`, ['architect', 'plan', 'crit', '--reply-to', 'lead-1', '--revise', 'runs/plan-review.md', '--dry']);
+  assert.equal(a.code, 0, a.err);
+  assert.ok(a.out.includes(`findings are in ${path.join(fdir, 'runs', 'plan-review.md')}`), a.out);
+  assert.match(a.out, /edit crit --apply/);
+  assert.doesNotMatch(sh(`${S}/job`, ['architect', 'plan', 'crit', '--reply-to', 'lead-1', '--dry']).out, /Revise/);
+});
+
 test('spec and plan are committed to the branch and ignored by check', () => {
   sh(`${S}/board`, ['feature', 'add', 'docs', '--title', 'Docs', '--lane', 'standard']);
   const fdir = path.join(env.FOUNDRY_HOME, 'app', 'features', 'docs');

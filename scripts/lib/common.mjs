@@ -74,6 +74,7 @@ export function loadConfig(repo) {
 //   [deploy]  run = "…"  prepare, env (as [app])  checks = ["build"] (names from [checks], run first)
 //             confirm = true (default; false: no second click)   optional: without it there is no deploy anywhere
 //   [dispatch] stall_minutes = 45   a building feature with no report for this long (and no agent working) is flagged once; 0 = off
+//   [plan]    critic = "off" (default) | "full" | "all"   the reviewer checks a plan before you approve it (full lane / every lane)
 //   [deploy.targets.<name>]  label = "…" plus any [deploy] key (staging, prod…); the first one is the default
 //   [learn]   max_kb = 12   learnings.md size cap; the architect's learn job merges and prunes entries to stay under it
 //   [ports]   stride = 100  NAME = base port, e.g. FIRESTORE_PORT = 8080   optional: each feature in progress gets a slot
@@ -143,6 +144,9 @@ export function normalizeConfig(raw) {
   cfg.notify = { desktop: false, command: '', ...(raw.notify || {}) };
   if (typeof cfg.notify.desktop !== 'boolean') fail('.foundry.toml: [notify] desktop must be true or false');
   if (typeof cfg.notify.command !== 'string') fail('.foundry.toml: [notify] command must be a command string');
+  // [plan]: critic = a reviewer pass on the plan before you approve it. Opt-in.
+  cfg.plan = { critic: 'off', ...(raw.plan || {}) };
+  if (!['off', 'full', 'all'].includes(cfg.plan.critic)) fail('.foundry.toml: [plan] critic must be "off", "full" or "all"');
   return cfg;
 }
 

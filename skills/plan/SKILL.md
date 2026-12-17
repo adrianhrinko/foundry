@@ -15,8 +15,12 @@ You are the **lead**. `$F` = `${CLAUDE_PLUGIN_ROOT}/scripts`. Be terse.
    `architect · <slug>` tab, which reports back to this session. End your turn with
    `architect planning <slug>… (it asks you in its tab if it needs a decision)`. When `<hc …>planned <slug>…</hc>` arrives, continue with step 3.
    If it can't start: write the contracts yourself, following `${CLAUDE_PLUGIN_ROOT}/agents/architect.md` § plan.
+   **Critic** (`$F/config get plan.critic`: `all`, or `full` and the lane is full; at most once per plan): `$F/job reviewer
+   plan-review <slug>` (a `reviewer · <slug>` tab; end your turn with `critic reviewing <slug>…`). When `plan-reviewed <slug>: <B> …`
+   arrives: `$F/space stop reviewer-<slug>`. B > 0 → `$F/job architect plan <slug> --revise runs/plan-review.md`, wait
+   for `planned` again, no second critic round. Then step 3, with the findings still open (re-read the file; `-` none).
 3. Show the plan compactly: `$F/board waves <slug>`, then one line per task:
-   `T<n> <title> · files … · needs T<m>`. Ask `Approve plan? (y / edit)`.
+   `T<n> <title> · files … · needs T<m>`. After a critic, one line: `critic: <n> fixed · still open: <each, short>`. Ask `Approve plan? (y / edit)`.
    Edits: change contracts with `$F/board task …`, then show again. (The user can also edit them on the board's
    Tasks tab and press Approve plan there.)
 4. On y: `$F/board plan <slug>` (writes plan.md), `$F/board feature set <slug> state=ready`, then

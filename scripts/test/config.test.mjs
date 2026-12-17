@@ -25,3 +25,13 @@ test('set keeps comments and order, appends missing sections, refuses invalid va
   assert.match(fs.readFileSync(toml, 'utf8'), /auto = "quick"/, 'unchanged after a refused set');
   assert.equal(run('get', 'merge.auto').stdout.trim(), 'quick');
 });
+
+test('[plan] critic is off by default and only takes off, full or all', () => {
+  fs.writeFileSync(toml, '[checks]\ntest = "true"\n');
+  assert.equal(run('get', 'plan.critic').stdout.trim(), 'off');
+  assert.equal(run('set', 'plan.critic', 'full').status, 0);
+  assert.equal(run('get', 'plan.critic').stdout.trim(), 'full');
+  const bad = run('set', 'plan.critic', 'sometimes');
+  assert.notEqual(bad.status, 0);
+  assert.match(bad.stderr, /\[plan\] critic/);
+});
