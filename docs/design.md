@@ -1,263 +1,181 @@
 # foundry — design
 
-A standalone Claude Code plugin that turns Claude + Herdr into a semi-automatic software factory.
-It has a backlog you prepare at your own pace, a standing crew of role agents in Herdr, a dispatcher
-script that keeps the work moving, a lifecycle modelled on addyosmani/agent-skills
-(spec → plan → build → test → review → ship), and you at the gates.
-Status: **design v3** (2026-12-02). **Delivery is now local** (review in Herdr, local merge, no GitHub); the PR
-sections below describe the removed GitHub delivery, kept for team mode: see `plans/future.md` and tag `github-delivery-v1`.
- v0 (quick lane, single builder, LLM lead loop) is built; see `plans/v0.md`.
+How foundry works inside, and why. For using it (commands, settings, the board) see [help.md](help.md); that page
+is the reference for every option and this one doesn't repeat them.
+
+foundry is a standalone Claude Code plugin (`fy`) that turns Claude + Herdr into a local software factory: a
+backlog you prepare at your own pace, a crew of role agents started per feature, a no-LLM dispatcher that keeps the
+work moving, and you at two gates: **what to build** and **what gets merged**. Everything runs on your machine;
+nothing needs GitHub.
 
 ## Principles
 
-1. **You steer, the crew flows.** You answer spec questions, approve plans, and review PRs. Everything
-   in between runs on its own.
-2. **Prepare anytime, dispatch when you choose.** Specs and plans are prepared in any Claude session and
-   sit in a backlog. You start a Ready feature when you want to, then go and prepare the next one.
-   Several features can be in flight at once.
-3. **Thinking in agents, plumbing in scripts.** LLM agents do triage, specs, plans, code, review and QA.
-   A plain script routes reports, runs checks and sends the next job. No LLM tokens go on routing.
-4. **Roles in Herdr, grunt work in subagents.** Herdr shows a small, stable crew. Fan-out work runs as
-   Claude's built-in subagents, which never appear in Herdr's agents tab.
-5. **No agent grades its own work.** The builder writes. Scripts check. The reviewer and QA judge.
-   You approve.
-6. **Token-lean.** Jobs and reports are file paths and one-liners. Agents clear context when their
-   feature ends.
-7. **Standalone and quiet.** No dependency on other skills or plugins. No global hooks, no telemetry.
-   Network only through `git`/`gh`. Skills run only in a foundry lead session (repo with `.foundry.toml`), when you ask in words or type them;
-   `merge`, `undo`, `up`, `down` and `setup` only when typed (`disable-model-invocation`). The only
-   long-running process is the dispatcher, in a visible pane.
+1. **You steer, the crew flows.** You approve specs and plans, answer the questions only you can, review and merge.
+   Everything in between runs by itself.
+2. **Prepare anytime, run when ready.** Specs and plans are written in any session and wait on the board. Ready
+   features start by themselves in dependency order (`[run] auto_start`), or when you say.
+3. **Thinking in agents, plumbing in scripts.** Agents spec, plan, build and review. Scripts route reports, run
+   checks, write summaries and merge. No tokens go on routing, and routing is unit-tested.
+4. **No agent grades its own work.** The builder writes; `check` and `verify` (scripts) test; the reviewer judges;
+   you approve.
+5. **Contracts, not vibes.** Every task has the spec criteria it delivers, the files it may change, acceptance
+   commands a script runs, symbols that must be wired, tests it may not weaken. Contracts are validated when saved.
+6. **Agents never run the app.** No servers, emulators or UI clicking by agents: slow, costly, and it clashes with what
+   you run. The app is yours (`/fy:try`); end-to-end suites run as `[checks]` scripts.
+7. **Generic.** Nothing is tuned to a stack. Everything project-specific lives in `.foundry.toml`, detected by
+   `/fy:setup`.
+8. **Opt-in for new flow behaviour.** Anything that changes how features move (auto-merge, plan critic, merge verify,
+   notifications, port slots) is off until you turn it on.
+9. **Quiet.** No global hooks, no telemetry, no settings outside the crew's own. Agents never push.
 
 ## Roles
 
-| Role | What it is | Does | Model |
-|---|---|---|---|
-| **lead** | Not a standing agent: any Claude session in the main checkout (its role is a block in `CLAUDE.local.md`, written by `/fy:up`, so it survives `/clear`; it never changes code unless you say so explicitly) | triage, spec interview, starting work (`/fy:run`), turning your PR comments into jobs, the decisions escalated to you | your session (Opus) |
-| **researcher-&lt;slug&gt;** | Per feature, in a `researcher · <slug>` tab of the project's space, before planning (standard/full lanes whose spec depends on something untried) | tech spike: tries the real external APIs, dependencies, platform and account constraints from a scratch folder, writes `research.md` (verdict go / caveats / blocked, findings, options, notes for the architect). Never edits the repo. Blockers go back to you as spec decisions before planning | Opus |
-| **architect** | Standing crew agent | spec → task contracts + ADR. First stop for problems: disputes, exhausted fix rounds, merge conflicts it can resolve by re-planning | Opus |
-| **dispatcher** | Node script in a crew pane, no LLM | receives every report, runs `check`, sends the next job, updates the board, watches for blocked/errored agents, notifies you | — |
-| **builder-&lt;slug&gt;** | One per feature in progress, started in that **feature's own Herdr space** (its worktree) with the build job as its first message; ends when the PR is merged | implements tasks (parallel tasks as `isolation: worktree` subagents), commits, PR, fixes | Sonnet |
-| **reviewer** | Standing, shared by all features | review at a per-job depth: basic (quick lane: spec + sanity, one pass) or deep (spec, then correctness · readability · architecture · security · performance; security/performance subagents by risk) | Opus |
-| **verify** | Script (`scripts/verify`), run by the dispatcher, no LLM | every `[checks]` command in order (build included), evidence for the PR | — |
+| Role | What it is | Model |
+|---|---|---|
+| **lead** | Your own Claude session in the main checkout. Its role is a marked block in `CLAUDE.local.md` (written by `/fy:up`, excluded from git), so it survives `/clear`. Triage, specs, plans, queueing, status, answering escalations. Never changes code unless you say so for that change; hands work to the crew. Understands plain words; the fy skills are model-invocable for it, except `merge`, `undo`, `up`, `down`, `setup`, which you type. | yours |
+| **dispatcher** | `scripts/dispatch`, a Node script in the `dispatcher` tab. No LLM. | — |
+| **researcher-&lt;slug&gt;** | Tech spike before planning: tries the real APIs, dependencies, platform and account limits from a scratch folder; writes `research.md` (go / caveats / blocked). Never touches the repo. | Opus |
+| **architect-&lt;slug&gt;** | Plans (spec → task contracts + ADR), resolves stuck work (disputes, exhausted fix rounds), and after a merge sorts the lessons. Asks you directly for decisions that are yours. | Opus |
+| **builder-&lt;slug&gt;** | Builds one feature in its own worktree and Herdr space, test first, one commit per task; fix and sync rounds. | Sonnet |
+| **reviewer-&lt;slug&gt;** | Reviews the branch (basic for quick, deep for standard/full) and, with `[plan] critic`, the plan before you see it. Keeps its findings for re-reviews. | Opus |
 
-- Crew agents are **independent** hc terminals: no parent, so they survive any lead session closing.
-  Any session can start work; no session has to stay open.
-- **Herdr layout** in the project's space:
-  - `crew` tab: dispatcher (top) · architect · reviewer
-  - `app · <slug>` tab: only when **you** run `/fy:try`
-- **One Herdr space per feature in progress**, in its worktree (`~/.herdr/worktrees/<repo>/foundry-<slug>`).
-  Herdr nests it under the project's space in the sidebar and shows its branch, ahead/behind and uncommitted
-  changes. It holds the `builder` tab and, when you run `/fy:try <slug>`, the `app` tab. It closes when the
-  PR is merged. `builders = N` in `.foundry.toml` = features in progress at once (default 2).
-- Shared agents reach every worktree through allow rules in their settings (no `--add-dir`: that asks for
-  folder trust in every session).
-- You can click into any pane and talk to that agent directly.
+- **Per feature, on demand.** A job sent to an agent that isn't running starts it (`scripts/space`), with the job as its
+  first message. Features plan, build and review in parallel; nothing sits idle. Agents stop when their part ends;
+  builder and reviewer stay until the merge.
+- **Launch:** `claude --agent fy:<role> --permission-mode auto --settings <rendered settings/crew.json>` in an hc
+  terminal, with crew env (slot ports, foundry paths). `[models]` can override a role's model.
+- **Herdr layout:** the project's space has the `lead`, `dispatcher` and `board` tabs, plus `researcher · <slug>` /
+  `architect · <slug>` tabs while they run. Each feature in progress gets its own space in its worktree
+  (`~/.herdr/worktrees/<repo>/foundry-<slug>`), nested under the project, holding its builder, reviewer, review and
+  app tabs. It closes on merge.
+- **Agents ask you themselves** (AskUserQuestion, recommended option first) when a decision is yours; Herdr shows them
+  *blocked*. Every answer is recorded with `board decision` and appears in the review summary.
 
 ## How work flows
 
 ```
- PREPARE (any session, any time)                    EXECUTE (dispatcher + crew)
- /fy:new ─▶ /fy:spec ─▶ (research) ─▶ architect plan ─▶ [you approve] ─▶ Ready
-                 (interview you)  (contracts+deps)                     │ /fy:run <slug>  or  Start on the board
-                                                                       ▼
-                     queued ─▶ builder-N builds ─▶ check (script) ─▶ reviewer ∥ qa ─▶ ship: PR ready ─▶ YOU review ─▶ you merge
-                                    ▲                    │ fail           │ blockers / fail
-                                    └──── fix round ◀────┴────────────────┘   (max 2 rounds)
-                                                     │ dispute · rounds exhausted · conflict
-                                                     ▼
-                                              architect resolves ──or──▶ you (needs-you ⚠)
+ idea ─▶ specced ─▶ (researching) ─▶ planning ─▶ planned ─▶ ready ─▶ queued ─▶ building ─▶ review ─▶ done
+   /fy:new   /fy:spec    /fy:research    architect   (critic)   you approve       dispatcher         you merge
+                                                                                     │      ▲
+                                    side states: needs-you · dropped · on hold       ▼      │ fix / feedback / sync
 ```
 
-### Lanes
-| Lane | When | Spec | Plan | Your approval |
-|---|---|---|---|---|
-| quick | ≤ ~100 lines, one area, no new data model, API or auth | none | lead writes one contract | one-line confirm |
-| standard | one feature, a few tasks | short interview | architect | spec + plan |
-| full | cross-cutting, new data model, security-sensitive | full interview + ADR | architect | spec + plan |
+**Lanes** (chosen at triage): *quick* (≤ ~100 lines, one area, no new data model/API/auth): no spec, the lead writes one
+contract, one "y". *standard*: short interview, architect plan. *full*: full interview, ADR, research when needed.
 
-**Spec interview:** batches of up to 4 questions, each with a recommended answer. It runs until nothing is
-open or you say "enough". Unanswered points go into *Assumptions*.
+**Order.** A feature can come `after` others and belong to an `epic` (a name). It starts only once every predecessor
+is merged, except on top of a single predecessor in review, by your explicit choice (`stacked_on`: it branches from
+that one, picks up its fixes and merges after it). `board next` lists what can move.
 
-### Plans: independent tasks with dependencies
-The architect writes task contracts: `depends_on`, `files` (scope), `acceptance` (commands the script runs),
-`wiring` (new symbols that must be used elsewhere), `frozen` (tests the builder may not change), `size`
-(≤ ~100 lines, otherwise split). The builder runs tasks in **waves**: every task whose dependencies are
-done runs in parallel, unless two tasks share files.
+**Inside `building`** (phases): `build` → per task: builder reports `done` → `check` (script) → pass, or a fix round
+(max `max_fix_rounds`) → architect → you. All tasks done → `verify` phase: the reviewer and `verify` (every `[checks]`
+command, build included) run at once. Both green → summary written → merge policy: auto-merge, or **review** (you).
+Blockers or red checks → fix round → re-review since the pre-fix head → again. A fix sent to a feature already in
+review (yours via the annotator, or the lead's) brings it back through review and verify.
 
-### PR flow
-The builder pushes and opens a **draft PR** after the first task, so progress shows on GitHub and the
-board. The reviewer and QA work on the pushed branch. When there are zero blockers and QA passes, the
-builder fills the PR body (tasks, checks, QA evidence, agent review, any architect decisions), marks it
-**ready for review**, and posts the review summary as one comment. Then it's yours. `/fy:address <pr>`
-turns your comments into a fix round. You merge.
+**Plans** are vertical slices: each task delivers one behaviour end to end, ≤ ~100 lines, with `criteria` (the spec's
+numbered acceptance criteria it covers), `files`, `acceptance`, `wiring`, `frozen`, `depends_on`. The builder runs
+tasks in waves; tasks sharing files never run in parallel. With `[plan] critic`, the reviewer checks the plan against
+the spec, ADR and learnings; required findings go back to the architect once before you see the plan.
 
-### Escalation: architect first, then you
-| Problem | Architect may | Goes to you when |
-|---|---|---|
-| `disputed` (builder says a check is wrong) | fix the contract if the check contradicts the spec, or uphold it | the fix would change the spec or what the acceptance criteria mean |
-| fix rounds exhausted | add a hint, split the task, re-plan the remaining tasks | it needs a new task outside the approved plan's intent, or it fails a second time |
-| merge conflict with `main` it can't resolve mechanically | re-plan the affected task | conflicting intent between two features |
-| `blocked` permission prompt | — (never) | always: only you answer permission prompts |
+**Escalation: architect first, then you.** The architect may correct a check that contradicts the spec, give the
+builder a concrete approach, split a task, or rule a finding not-a-blocker. It asks you first when the fix would change
+what the spec promises, needs new scope, or touches security or data-model decisions; a second failure goes to you.
+Permission prompts are always yours.
 
-Every architect decision is a board note and a line in the PR description under **Decisions made by
-agents**, so you review them with the code.
+**Several features at once.** `builders = N` features in progress. A Ready feature that shares files with work in
+progress waits (or starts anyway, your call). When a feature merges, every other one in progress syncs: its builder
+merges the base in (never rebases) and it goes through verify again.
 
-## Several features at once
-
-- **Limit:** features in progress ≤ `builders`. Extra ones wait in `queued`.
-- **Overlap warning:** at `/fy:run`, the lead compares the new feature's contract `files` with those of
-  features in progress. If they overlap, you choose: queue it behind the other, or run it anyway.
-- **Shared queues:** reviewer and QA take jobs in order: fix-round re-checks first, then oldest feature.
-- **Staying current:** when a feature's PR merges, the dispatcher sends a `sync` job to every other
-  builder: `git merge origin/<base>` into its branch (merge, never rebase, so nothing is rewritten),
-  then re-run checks. A conflict the builder can't resolve goes to the architect, then to you.
-- **End of feature:** PR merged/closed → board `done`/`dropped`, worktree removed, builder `/clear`ed
-  and free for the next queued feature.
+**Review and merge (yours).** The board's **Review** opens herdr-annotator on the branch; **Send review** goes to the
+builder, which saves it, fixes and answers each comment. **Merge** (`scripts/merge`) does a local `--no-ff` merge in
+your main checkout; with `[merge] verify` it first makes the merge in a throwaway worktree, runs all checks there, and
+moves the base branch only if they pass. On merge: worktree, branch and space removed, port slot freed, learn job
+queued if the feature needed fixes or decisions. `/fy:undo` reverts with a new commit.
 
 ## The dispatcher
 
-A Node script (`scripts/dispatch`), started by `crew up` in the top pane of the `crew` tab. It is the
-`reply-to` address of every job.
+- **Inputs:** reports appended to `~/.foundry/<project>/inbox.jsonl` by `board report` (read from a saved offset, so a
+  restart loses nothing); agent status from `hc events`; a 30 s tick. Not `hc send`: hc won't deliver to a terminal
+  showing *blocked*, and the dispatcher shows *blocked* when you're needed.
+- **Reports are a small grammar** (`done <slug> <task> <sha>`, `review <slug>: <n> blockers`, `blocked|disputed|resolved|
+  escalated <slug> [task]: why`, `feedback`, `merged`, …). `board report` parses each line against the board and exits 2
+  with the accepted formats when it doesn't fit, so the agent resends instead of the feature sitting forever.
+- **Rules** (`lib/rules.mjs`, pure and unit-tested): `applyEvent` handles one report; `reconcile` is level-triggered and
+  starts whatever the board says is due: queue, start, verify, review, fix rounds, escalations, syncs, learn jobs.
+- **Recovery:** an agent that exits mid-job is restarted with the same job once (twice → you). A builder that stops with
+  tasks unfinished gets them again once. A building feature with no report for `[dispatch] stall_minutes` while no agent
+  works is flagged once.
+- **State:** none of its own beyond the inbox offset; it reads and writes `board.json`, so it can restart any time. It
+  restarts itself after a foundry update (exit 75, wrapped by `crew up`) once nothing is in flight.
+- **Tells you** via its own Herdr status (OSC 7501 *blocked*), ⚠ on the board and its Needs-you strip, and with
+  `[notify]` a desktop notification or your own command. Only for: needs you, an agent blocked or crashed, ready for review.
+- **Never** answers permission prompts, edits code or makes judgement calls.
 
-- **Input:** crew reports appended to `~/.foundry/<project>/inbox.jsonl` with `board report` (one line each:
-  `done <slug> <T> <sha>`, `review <slug>: …`, `qa <slug>: …`, `pr <slug> #n ready`, `blocked …`, `disputed …`),
-  read from a saved offset so restarts lose nothing; `hc events` for agent status; `gh` for merged/closed PRs.
-  (Not `hc send`: hc won't deliver to a terminal showing `blocked`, and the dispatcher shows `blocked` when you're needed.)
-- **Rules:** the v0 lead loop as code: done → check → review ∥ qa → both green → ship, plus fix rounds,
-  escalation, queue, sync. Every action is logged to `~/.foundry/<project>/dispatch.log` and shown in its
-  pane, one line per action.
-- **State:** none of its own. It reads and writes `board.json`, so it can be restarted at any time and
-  picks up where the board says.
-- **Notifies you** by reporting its own Herdr status (OSC 7501 `state=blocked`) plus ⚠ on the board and in its pane,
-  only for: `needs-you`, a crew agent blocked on a prompt, an agent crashed. PR ready is logged with ⚠.
-- **Never:** merges, answers permission prompts, edits code, or makes judgement calls. Anything that
-  needs judgement goes to the architect or you.
-- `crew down` stops it with the crew. Without the dispatcher, `/fy:status` shows what's pending.
+## Running the app, ports and locks
 
-## Running the app (yours only) and the generic config
+`/fy:try [slug|main] [target]` runs `[app].run` (or an `[app.targets.*]` variant) in a visible tab from a feature's
+worktree or your main checkout; `prepare` runs first. Two ways to keep parallel work from fighting over fixed ports:
 
-Agents never start the app, servers or emulators, and never click through a UI: too slow, too many
-tokens, and it clashes with what you run. The app is for you:
+- **`[ports]` slots** (preferred): each feature in progress gets a slot; everything run for it gets `FOUNDRY_SLOT` and
+  each port shifted by `slot × stride`. The main checkout is slot 0.
+- **`[lock]`**: a machine-wide lock (`~/.foundry/locks/`) held by the running app and by the checks and acceptance
+  commands listed; they wait instead of clashing, across projects too.
 
-- `/fy:try [slug|main]` (or **Try** on the board) opens one `app · <slug>` tab in the project's space,
-  running `[app].run` interactively in that feature's worktree (or your main checkout). One app tab per
-  project; switching features asks first.
-- A **machine-wide lock** (`[lock].name`, `~/.foundry/locks/`) is held by the running app and by the checks
-  listed in `[lock].checks`. Projects that use the same ports share the lock name, so an app run and an
-  emulator-backed test run never collide, including across projects. Verify waits for the lock; `try` asks.
-- Merging a feature stops its app tab if it is still running.
-
-`.foundry.toml` is stack-agnostic. `/fy:setup` detects the commands, and nothing is hard-coded:
-```toml
-base_branch = "main"
-builders = 2
-max_fix_rounds = 2
-worktree_setup = ["cp $ROOT/.env.local .", "<install>"]
-[checks]            # in order; all must pass; build always included when the project has one
-typecheck = "…"
-lint = "…"
-test = "…"
-build = "…"
-[app]
-run = "…"
-ready = "…"         # optional
-[lock]              # only when checks/app use fixed ports, emulators, a local DB…
-name = "firebase-emulators"
-checks = ["test"]
-```
-
-## Permissions: auto-approve, but ask for the dangerous stuff
-
-Crew agents start with `claude --agent foundry:<role> --permission-mode auto --settings <rendered crew.json>`.
-Verified in v0: explicit **ask** rules override auto mode and show the agent as `blocked` in Herdr.
-
-- Always ask: anything outside the repo (sudo, global installs, dotfiles, `~/.claude`, `~/.config`, ssh),
-  irreversible git (force push, push to base, reset --hard, clean, branch delete, rebase, tag), `gh pr
-  merge/close`, releases, deploys, `gh api`, `curl`/`wget`, kill, reading or editing `.env*`/credentials,
-  editing CI workflows and security rules.
-- Allowed without asking: routine git on `foundry/*` branches, `gh pr create/edit/ready/comment/view`,
-  foundry scripts, `hc send`.
-- Settings are passed only to crew agents. Nothing is installed globally.
-
-## Backlog, storage, board
-
-- **Feature states:** `idea → specced → ready → queued → building → review → done`
-  (side states `blocked`, `needs-you`, `dropped`). Task states: `queued → building → checking → reviewing
-  → done` (side states `fixing`, `disputed`, `blocked`, `needs-you`).
-- **Store:** `~/.foundry/<project>/` (outside git): `board.json`, `crew.json`, `dispatch.log`,
-  `features/<slug>/{spec.md, plan.md, jobs/, runs/}`. Only `scripts/board` writes `board.json`, with a lock.
-  When a feature starts, `spec.md` and `plan.md` are committed to `docs/foundry/<slug>/` on its branch,
-  so they appear in the PR.
-- **Board UI: a native Herdr mod** (`foundry-board`, GPUI; mods can't show HTML), linked by `/fy:setup`:
-  - Columns: Ideas · Specced · Ready · Queued · Building · In review · Done.
-  - A card shows the title, lane, task progress, builder, PR number, and ⚠ when something needs you.
-  - Detail view: spec, plan, tasks, last report lines, agent decisions. Buttons: **Start**,
-    **Focus agent** (`agent.focus`), **Open PR**, **Open spec**.
-  - It watches `~/.foundry/<project>/` and updates live. Start calls the same script as `/fy:run`.
-- **Browser board (v2):** a read-only localhost view of the same `board.json`.
+`/fy:deploy` (only with `[deploy]`) deploys a base-branch commit you pick, in a visible tab. Crew agents never deploy.
 
 ## Quality mechanisms
 
-- **Checks by script** (`scripts/check`): acceptance commands, stub scan, wiring grep, frozen-path
-  ratchet, scope warning, clean tree.
+- **`scripts/check`** per task: acceptance commands, no stubs (TODO/FIXME/not implemented), frozen paths untouched,
+  wiring symbols used outside their file, scope and clean-tree warnings.
+- **Contract validation** (`board task add`, `board plan`): wiring entries are tokens, acceptance lines are
+  unattended commands, `frozen` never covers a path a sibling task changes; warnings for lint-only acceptance and
+  plans over 10 tasks.
 - **Dispute, don't weaken:** builders never edit frozen tests or acceptance commands; they report `disputed`.
-- **Rationalisation tables** in every role prompt.
-- **Review labels:** critical / required / optional / nit / fyi, verdict approve | request-changes. Only critical and
-  required loop back (reported as blockers). Depth: `[review] depth = "auto"|"basic"|"deep"` (auto: quick → basic).
-- **Learnings (v2):** `docs/foundry/learnings.md`; the architect reads it before planning.
+- **Review labels:** critical / required (block, loop back) · optional / nit / fyi. Deep review adds security and
+  performance subagents by risk, not size.
+- **Learnings:** after a merge that needed fixes or decisions, the architect sorts each lesson: a foundry flaw →
+  `foundry-feedback.md`; an open bug or something a script could check → a backlog idea; real guidance →
+  `learnings.md`, tagged with the paths it applies to (capped by `[learn] max_kb`). Build and review jobs get only the
+  entries for their files.
+- **Evidence:** check logs, review files, `evidence.md` (+ `[verify] artifacts` such as e2e screenshots) and a
+  summary with effort (agent time, tokens) per feature.
+- **Rationalisation tables** ("red flags") in every role prompt.
 
-## Token budget rules
+## Permissions
 
-- Role prompts and skills under ~80 lines; details in reference files read on demand.
-- Jobs are generated by `scripts/job` (no LLM tokens); reports are one line plus a path.
-- Routing is done by the dispatcher (no LLM tokens). The lead only sees what needs judgement.
-- Reviewer and QA start from `git diff --stat` and targeted reads.
-- Builders keep context for their own feature (fix rounds, PR comments) and are `/clear`ed when it ends.
-  The shared reviewer and QA are `/clear`ed between jobs for different features.
-- Cheapest model that does the job; subagents default to Sonnet or Haiku.
+Crew agents run in auto mode with `settings/crew.json` rendered per project: allow foundry scripts, routine git, reads
+of the repo and edits in worktrees and `~/.foundry`; **ask** for anything outside the repo, irreversible git (push,
+reset --hard, rebase, branch delete, …), `gh api`/releases, network tools, deploys, kill, `.env*`/credentials, CI
+workflows and security rules. Ask rules override auto mode and show the agent as *blocked*. The settings go only to
+crew agents; nothing is installed globally. Allow rules (not `--add-dir`) give shared agents the worktrees, since
+`--add-dir` asks for folder trust each session.
 
-## Commands
+## Storage
 
-| Command | What it does |
-|---|---|
-| `/fy:new [--quick] <idea>` | add to the backlog (quick items are Ready at once after a contract confirm) |
-| `/fy:spec <slug>` | interview → `spec.md` → you approve |
-| `/fy:research <slug>` | researcher spike → `research.md` → you decide on blockers (also run by `/fy:plan` when needed) |
-| `/fy:plan <slug>` | architect writes contracts → you approve → Ready |
-| `/fy:run <slug>` | queue a Ready feature (overlap check) |
-| `/fy:go <change>` | shortcut: new + spec/plan as the lane needs + run |
-| `/fy:board` | open the board tab |
-| `/fy:status` | board + crew + dispatcher in ≤ 15 lines; cleans up merged features |
-| `/fy:address <pr>` | your PR comments → fix round |
-| `/fy:decide <slug>` | answer a `needs-you` item |
-| `/fy:up [--builders N]` · `:down` | start / stop crew and dispatcher |
-| `/fy:setup` | `.foundry.toml`, board mod, smoke test |
+- `.foundry.toml` in the repo: settings (reference in help.md).
+- `~/.foundry/<project>/` (outside git): `board.json` (only `scripts/board` writes it, under a lock), `inbox.jsonl`,
+  `dispatch.log`, `learnings.md`, `foundry-feedback.md`, `deploys.jsonl`, `features/<slug>/` (spec, research, plan,
+  ADR, `tasks/T<n>.md`, jobs, runs).
+- When a feature starts, its spec, plan and tasks are committed to `docs/foundry/<slug>/` on its branch, so they merge
+  with the code.
+- The board UI is a native Herdr mod (`mods/foundry-board`, GPUI; mods can't show HTML), installed by `scripts/ui`:
+  Board and Graph views, a page per feature (Brief, Tasks, Overview, Activity) and its buttons.
 
-## Plugin layout
+## Decisions along the way
 
-```
-foundry/
-  .claude-plugin/{plugin.json, marketplace.json}
-  skills/{setup, up, down, status, new, spec, plan, run, go, address, decide, board}/SKILL.md
-  agents/{architect, builder, reviewer, qa}.md
-  settings/crew.json
-  scripts/{board, crew, dispatch, job, check, worktree, pr-body}  + lib/, test/
-  mods/foundry-board/{mod.json, main.js}
-  docs/{design.md, spikes.md, plans/}
-```
-
-## Phases
-
-- **v0 (built):** quick lane, one builder, LLM lead loop (`skills/go/lead-loop.md`), checks, reviewer, QA,
-  PR, `address`. Remaining: end-to-end run on a real project.
-- **v1:** dispatcher, several builders, architect + standard/full lanes (spec, plan), backlog commands,
-  escalation, sync, Herdr board mod. Plan: `plans/v1.md`.
-- **v2:** browser board, `auto_pull`, learnings, GitHub-issue intake, QA screenshots, per-feature
-  token/time on the board.
+- **GitHub delivery removed** (2026-12-02): PRs, CI gate, PR comments → fix rounds, a GitHub App identity. Built and run
+  for real, then removed so the solo flow stays simple; kept at tag `github-delivery-v1` for team mode
+  ([plans/future.md](plans/future.md)).
+- **QA agent removed:** replaced by `scripts/verify`, since agents don't run the app.
+- **Standing shared crew → per-feature crew** started on demand: no idle agents, no cross-feature context in a
+  reviewer, parallel planning and review.
+- **foundry's own review UI removed** in favour of herdr-annotator.
+- **Lead as a session, not an agent:** its role lives in `CLAUDE.local.md`; plain words are enough to drive it.
 
 ## Borrowed from
 
-addyosmani/agent-skills (lifecycle, rationalisation tables, sizing, review labels, personas) · superpowers
-(TDD, evidence over claims, two-pass review) · squid ("no agent writes and judges", PR as the human gate) ·
-loom (script-run checks, wiring and stub checks, dispute-not-weaken, daemon-owned completion) · BMAD (triage,
-lanes). Ideas only; no code copied.
+addyosmani/agent-skills (lifecycle, rationalisation tables, sizing, review labels) · superpowers (TDD, evidence over
+claims, two-pass review) · squid ("no agent writes and judges") · loom (script-run checks, wiring and stub checks,
+dispute-not-weaken, daemon-owned completion) · spec-kit and BMAD (triage, lanes) · Matt Pocock's skills. Ideas only;
+no code copied.
