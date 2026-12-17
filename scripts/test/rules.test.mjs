@@ -205,7 +205,12 @@ test('builder stopped with tasks left (a fix job cut its build short) → those 
   assert.deepEqual(kinds(reconcile(b, at(40))), [], 'not again while it is idle');
   ev(b, 'agent builder-a working', at(41)); ev(b, 'agent builder-a idle', at(50));
   reconcile(b, at(70));
-  assert.equal(b.features.a.state, 'needs-you', 'stopped twice with the same task left');
+  assert.equal(b.features.a.state, 'building', 'a second stop waits: it may be waiting on its background subagents');
+  reconcile(b, at(660));
+  assert.equal(b.features.a.state, 'needs-you', 'stopped twice with the same task left, idle 10 min');
+  ev(b, 'done a T3 w', at(700));
+  assert.equal(b.features.a.state, 'building', 'it reports again: it wasn\'t stopped, so it no longer needs you');
+  assert.equal(b.features.a.attention, null);
   const fresh = board(['n', ['T1']]);
   reconcile(fresh, ctx());
   ev(fresh, 'agent builder-n idle', at(0));

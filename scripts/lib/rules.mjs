@@ -77,6 +77,7 @@ function inFlight(b, agent) {
 
 function needsYou(f, why, actions) {
   f.state = 'needs-you';
+  f.stopped = null;
   f.attention = why;
   note(f, 'dispatcher', `needs you: ${why}`);
   actions.push({ do: 'notify', text: `${f.slug} needs you: ${why}` });
@@ -143,6 +144,8 @@ export function applyEvent(b, ev, ctx) {
       }
       const t = f.tasks[ev.task];
       if (!t) return [{ do: 'log', text: `${f.slug}: done for unknown task ${ev.task}` }];
+      // Asked because the builder seemed stopped, but it reports again: it wasn't stopped.
+      if (f.state === 'needs-you' && f.stopped) { f.state = 'building'; f.attention = null; f.stopped = null; }
       t.state = 'checking';
       t.sha = ev.sha;
       if (!Object.values(f.tasks).some((x) => x.state === 'building' || x.state === 'fixing' || x.state === 'queued')) fl.builder = null;
@@ -359,15 +362,17 @@ export function reconcile(b, ctx) {
   const now = ctx.now ?? Date.now();
   for (const f of live.filter((x) => x.state === 'building' && x.phase === 'build' && x.builder)) {
     const since = b.idle?.[f.builder];
-    if (!since || now - Date.parse(since) < 10_000) continue;
+    if (!since) continue;
     const fl = inflight(f);
     const tasks = Object.entries(f.tasks);
     const left = tasks.filter(([, t]) => t.state === 'building').map(([id]) => id);
     if (!left.length || fl.architect || (f.escalate || []).length
       || tasks.some(([, t]) => ['checking', 'fixing', 'escalated', 'disputed'].includes(t.state))) continue;
-    delete b.idle[f.builder];
     const key = left.join(',');
-    if (f.resumed === key) { needsYou(f, `${f.builder} stopped twice with ${key} unfinished`, actions); continue; }
+    // A second stop asks you only after 10 min idle: a builder waiting on its background subagents looks idle too.
+    if (now - Date.parse(since) < (f.resumed === key ? 600_000 : 10_000)) continue;
+    delete b.idle[f.builder];
+    if (f.resumed === key) { needsYou(f, `${f.builder} stopped twice with ${key} unfinished`, actions); f.stopped = true; continue; }
     f.resumed = key; fl.builder = 'build';
     actions.push({ do: 'log', text: `${f.slug}: ${f.builder} stopped with ${key} unfinished; sending them again` });
     actions.push({ do: 'job', agent: f.builder, role: 'builder', kind: 'build', slug: f.slug, args: ['--tasks', key, '--note', `Continue the build: ${key} are not done yet.`] });
