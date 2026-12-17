@@ -393,7 +393,7 @@ export function reconcile(b, ctx) {
 
 // One word for Herdr: what the dispatcher shows as its own agent status.
 export function attentionState(b) {
-  if (Object.keys(b.attention || {}).length || Object.values(b.features).some((f) => f.state === 'needs-you')) return 'blocked';
+  if (Object.keys(b.attention || {}).length || Object.values(b.features).some((f) => f.state === 'needs-you' || (f.state === 'review' && f.attention))) return 'blocked';
   const working = Object.values(b.features).some((f) => f.state === 'building');
   return working ? 'working' : 'idle';
 }

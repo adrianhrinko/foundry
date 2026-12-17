@@ -596,7 +596,8 @@ export default class FoundryBoard extends View {
   // "Needs you": features waiting on you and agents blocked/crashed (board.attention), one line each, above the board.
   // An agent's feature is the slug after its role (builder-<slug>); clicking a line opens that feature.
   needsYou(all) {
-    const items = all.filter((f) => f.state === "needs-you").map((f) => ({ f, text: `${f.title}: ${f.attention || "needs you"}` }));
+    // In review with attention: the merge check failed (same rule as the card's ⚠).
+    const items = all.filter((f) => f.state === "needs-you" || (f.state === "review" && f.attention)).map((f) => ({ f, text: `${f.title}: ${f.attention || "needs you"}` }));
     for (const [agent, status] of Object.entries(this.board.attention || {})) {
       const f = all.find((x) => agent.endsWith(`-${x.slug}`) && /^(builder|reviewer|architect|researcher)-/.test(agent));
       const what = status === "blocked" ? "waiting for you (permission or question)" : status;

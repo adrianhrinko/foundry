@@ -359,3 +359,12 @@ test('a fix job sent straight to a feature in review (the lead, not feedback) â†
   assert.deepEqual(kinds(reconcile(b, ctx())), ['summary:a']);
   assert.equal(b.features.a.state, 'review');
 });
+
+test('a feature in review whose merge check failed shows the dispatcher blocked, like the board strip', () => {
+  const b = board(['a', ['T1']]);
+  reconcile(b, ctx()); toReview(b, 'a');
+  assert.equal(attentionState(b), 'idle');
+  ev(b, 'mergefail a /runs/merge-verify/evidence.md');
+  assert.equal(b.features.a.state, 'review');
+  assert.equal(attentionState(b), 'blocked');
+});
