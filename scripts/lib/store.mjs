@@ -31,7 +31,38 @@ export function newTask(title, state = 'queued', contract = {}) {
   checkState(state, TASK_STATES);
   const c = { files: [], acceptance: [], wiring: [], frozen: [], depends_on: [], ...contract };
   for (const k of Object.keys(c)) if (!Array.isArray(c[k])) fail(`contract.${k} must be an array`);
+  checkContract(c);
   return { title, state, round: 0, note: null, agent: null, contract: c };
+}
+
+// Contract shape the check script can run (scripts/check): wiring is git grep -w -F per entry, acceptance runs each
+// line in /bin/sh in the worktree. Mistakes here fail every check with correct code, so they're refused up front.
+export function checkContract(c) {
+  for (const w of c.wiring || []) {
+    if (typeof w !== 'string' || !w.trim() || /\s/.test(w)) fail(`contract.wiring "${w}": one literal token per entry (a symbol or file name), no spaces`);
+  }
+  for (const a of c.acceptance || []) {
+    if (typeof a !== 'string' || !a.trim() || /^\s*manual/i.test(a) || a.includes('(you')) {
+      fail(`contract.acceptance "${a}": only commands that run unattended in the worktree; put checks a human does in criteria, marked "(you, in review)"`);
+    }
+  }
+}
+
+// Plan-level checks (board plan): errors block writing the plan, warnings are printed.
+const LINT_ONLY = /\b(lint|eslint|prettier|format|fmt|typecheck|type-check|tsc|clippy|vet|ruff|black|flake8|mypy|biome|stylelint)\b/i;
+export function checkPlan(f) {
+  const errors = [], warnings = [];
+  const tasks = Object.entries(f.tasks);
+  for (const [id, t] of tasks) {
+    for (const fz of t.contract.frozen) {
+      const by = tasks.filter(([, o]) => o.contract.files.some((p) => p === fz || p.startsWith(fz.replace(/\/?$/, '/')))).map(([o]) => o);
+      if (by.length) errors.push(`${id}: frozen "${fz}" is in ${by.join(', ')}'s files; a path this feature changes can't be frozen (guard it with an acceptance command instead)`);
+    }
+    const acc = t.contract.acceptance;
+    if (acc.length && acc.every((a) => LINT_ONLY.test(a) && !/\btest/i.test(a))) warnings.push(`${id}: acceptance only lints/type-checks; nothing proves its criteria (add a test command)`);
+  }
+  if (tasks.length > 10) warnings.push(`${tasks.length} tasks: consider splitting into features that merge on their own (board feature set <slug> after=…)`);
+  return { errors, warnings };
 }
 
 export function checkState(s, allowed) { if (!allowed.includes(s)) fail(`state "${s}" not in ${allowed.join(', ')}`); }
@@ -263,6 +294,7 @@ export function applyTasks(f, parsed) {
   const next = {};
   for (const id of ids) {
     next[id] = f.tasks[id] ? { ...f.tasks[id], title: parsed[id].title, contract: { ...f.tasks[id].contract, ...parsed[id].contract } } : newTask(parsed[id].title, 'queued', parsed[id].contract);
+    checkContract(next[id].contract);
   }
   waves({ ...f, tasks: next });
   f.tasks = next;

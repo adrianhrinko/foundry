@@ -156,3 +156,33 @@ test('report: valid lines reach the inbox; malformed or unknown ones fail with e
   assert.equal(run('report', 'done rep T1 <short-sha>').code, 2);
   assert.equal(lines(), n + 1, 'nothing sent for rejected lines');
 });
+
+test('contracts: task add refuses wiring sentences and non-command acceptance; plan refuses frozen paths a task changes', () => {
+  run('feature', 'add', 'con', '--title', 'con');
+  const add = (id, c) => run('task', 'add', 'con', id, '--title', id, '--contract', JSON.stringify(c));
+  const w = add('T1', { wiring: ['formatDate is used by the list'] });
+  assert.notEqual(w.code, 0);
+  assert.match(w.err, /wiring .*no spaces/);
+  assert.match(add('T1', { acceptance: ['manual (phone attached): open the app'] }).err, /\(you, in review\)/);
+  assert.notEqual(add('T1', { acceptance: ['check it on device (you, in review)'] }).code, 0);
+  assert.notEqual(add('T1', { acceptance: [' '] }).code, 0);
+  assert.equal(read().features.con.tasks.T1, undefined, 'nothing saved');
+
+  assert.equal(add('T1', { files: ['scripts/build.sh'], acceptance: ['test -x scripts/build.sh'], wiring: ['build.sh'] }).code, 0);
+  assert.equal(add('T2', { files: ['src/a.ts'], frozen: ['scripts/build.sh'], acceptance: ['pnpm lint'] }).code, 0);
+  const p = run('plan', 'con');
+  assert.notEqual(p.code, 0);
+  assert.match(p.err, /T2: frozen "scripts\/build.sh" is in T1's files/);
+  assert.match(p.err, /T2: acceptance only lints/);
+  assert.ok(!fs.existsSync(path.join(home, 'demo', 'features', 'con', 'plan.md')));
+});
+
+test('plan: warnings only (lint-only acceptance, > 10 tasks) still write the plan', () => {
+  run('feature', 'add', 'big', '--title', 'big');
+  for (let i = 1; i <= 11; i++) run('task', 'add', 'big', `T${i}`, '--title', `t${i}`, '--contract', JSON.stringify({ acceptance: [i === 1 ? 'npx tsc --noEmit' : 'pnpm test a'] }));
+  const p = run('plan', 'big');
+  assert.equal(p.code, 0);
+  assert.match(p.err, /T1: acceptance only lints/);
+  assert.match(p.err, /11 tasks: consider splitting/);
+  assert.ok(p.out.endsWith('plan.md'));
+});

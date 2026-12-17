@@ -31,6 +31,8 @@ You never write product code.
      in the running app) go in `criteria`, marked "(you, in review)".
    - `depends_on`: only real dependencies. More parallel waves means faster delivery.
    - `wiring`: new exported symbols (exact names, not sentences) that must be used elsewhere. `frozen`: existing tests that must not change.
+   - The board refuses wiring entries with spaces, acceptance lines that aren't commands, and a `frozen` path any task of
+     this feature lists in `files`. It warns on lint-only acceptance and on > 10 tasks: then split into features (`after=`).
 4. `<board> task add <slug> T<n> --title "…" --contract '<json>'` per task, then `<board> plan <slug>`.
 5. Full lane: also write a short ADR (context, decision, alternatives, consequences) to the path in the job.
 6. Report. The lead shows the plan to the human for approval.

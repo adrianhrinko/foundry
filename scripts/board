@@ -17,7 +17,9 @@
 //   board report <line> [--from agent]              crew report → inbox for the dispatcher; exit 2 (nothing sent)
 //                                                   when the line doesn't parse or names an unknown feature/task
 //   board waves <slug>                              parallel waves from depends_on (rejects cycles)
-//   board plan <slug>                               write plan.md (waves, task index) and tasks/<id>.md, print plan.md's path
+//   board plan <slug>                               write plan.md (waves, task index) and tasks/<id>.md, print plan.md's path;
+//                                                   refuses a frozen path a task changes; warns on lint-only acceptance, > 10 tasks
+//   (task add / edit refuse wiring entries with spaces and acceptance lines that aren't commands)
 //   board next                                      what can move now, first things first; what waits for what
 //   board show [slug]
 //   board path [slug]
@@ -27,7 +29,7 @@ import path from 'node:path';
 import { fail, mainRepo, runMain } from './lib/common.mjs';
 import {
   FEATURE_STATES, TASK_STATES, FEATURE_KEYS, TASK_KEYS, boardFile, projectDir, featureDir, newBoard, newFeature, newTask,
-  readBoard, writeBoard, withBoard, feature, task, assign, waves, writePlan, appendInbox,
+  readBoard, writeBoard, withBoard, feature, task, assign, waves, writePlan, appendInbox, checkPlan,
   blockers, blockerText, checkDeps, depth, successors,
 } from './lib/store.mjs';
 import { parseReport, reportProblem, REPORT_FORMATS } from './lib/rules.mjs';
@@ -171,7 +173,11 @@ runMain(() => {
     }
     case 'waves': return console.log(waves(feature(readBoard(project), sub)).map((w, i) => `wave ${i + 1}: ${w.join(' ')}`).join('\n'));
     case 'plan': {
-      return console.log(writePlan(project, feature(readBoard(project), sub)));
+      const f = feature(readBoard(project), sub);
+      const { errors, warnings } = checkPlan(f);
+      for (const w of warnings) process.stderr.write(`warning: ${w}\n`);
+      if (errors.length) fail(`plan not written:\n${errors.map((e) => `  ${e}`).join('\n')}`);
+      return console.log(writePlan(project, f));
     }
     case 'show': {
       const b = readBoard(project);
