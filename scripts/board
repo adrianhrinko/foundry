@@ -3,7 +3,8 @@
 //   board init
 //   board feature add <slug> --title T [--lane quick|standard|full] [--state S] [--after a,b] [--epic NAME]
 //   board feature set <slug> key=value...   (title lane state branch pr worktree builder phase round queued_at verify_sha
-//                                            after=a,b (predecessors; empty clears) epic=NAME stacked_on)
+//                                            after=a,b (predecessors; empty clears) epic=NAME stacked_on
+//                                            on_hold=REASON (never starts or builds; empty resumes))
 //                                            state=queued refuses while predecessors aren't merged: use start
 //   board feature get <slug>
 //   board feature rm <slug>                 delete it and its files; only before it is queued (no code yet)
@@ -49,7 +50,7 @@ function showFeature(f, b) {
   const head = [f.slug, f.lane, f.state + (f.phase && f.state === 'building' ? `/${f.phase}` : ''), f.builder, tasks.length && `${done}/${tasks.length}`].filter(Boolean);
   const lines = [`${head.join(' · ')}  ${f.title}`];
   const deps = [f.epic && `epic ${f.epic}`, f.after?.length && `after ${f.after.map((s) => `${s} ${ICON[b.features[s]?.state] || '·'}`).join(', ')}`,
-    f.stacked_on && `on ${f.stacked_on}`].filter(Boolean);
+    f.stacked_on && `on ${f.stacked_on}`, f.on_hold && `⏸ on hold: ${f.on_hold}`].filter(Boolean);
   if (deps.length) lines.push(`  ${deps.join(' · ')}`);
   if (tasks.length) lines.push('  ' + tasks.map(([id, t]) => `${id} ${ICON[t.state] || '·'}${t.state === 'done' ? '' : ` ${t.state}`}${t.round ? ` r${t.round}` : ''}`).join('  '));
   const last = f.notes.at(-1);
@@ -67,6 +68,7 @@ function nextText(b) {
   const now = [], waits = [];
   for (const f of todo) {
     const bl = blockers(b, f);
+    if (f.on_hold) { waits.push(line(f, `on hold: ${f.on_hold}`)); continue; }
     // Spec and plan may run ahead of the order; only starting waits.
     if (bl.hard.length) waits.push(line(f, `${f.state === 'ready' ? '' : `${STEP[f.state]} ahead if you like; `}starts ${blockerText(bl)}`));
     else if (bl.soft && f.state === 'ready') now.push(line(f, `start on top of ${bl.soft} (in review), or wait for its merge`));

@@ -92,6 +92,9 @@ ask for one in words and the lead gives you the command.
   Buttons by state: **Spec in lead** (idea) · **Plan in lead** (specced) · **Approve plan** (the tasks on the Tasks tab,
   the architect's or your own from Edit) · **Start** (only when it doesn't start by itself, or is held: "Start anyway") ·
   **Edit** · **Review** · **Merge** (click twice) · **Try** (asks how, when the app has several targets) · **Editor** · **Builder** · **Auto-merge**.
+- **Hold** (before it's built, or while it needs you): pick why (blocker, needs a spike, waits on other tickets, needs a
+  decision). It stays in its column, dashed and faded at the bottom, with "⏸ On hold · why"; it never starts or builds
+  until **Resume**. From chat: `board feature set <slug> on_hold="why"` (empty resumes).
 - **Spec in lead** / **Plan in lead** type `/fy:spec <slug>` / `/fy:plan <slug>` into your `lead` session (when it's idle)
   and switch to it: interviews and the architect's questions happen in chat, not on the board.
 - **Edit** turns the Brief and Tasks into two editors, Spec (`spec.md`) and Tasks (`tasks.md`); **Save** applies the tasks to the

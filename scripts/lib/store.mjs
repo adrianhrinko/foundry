@@ -7,7 +7,7 @@ export const FEATURE_STATES = ['idea', 'specced', 'researching', 'planning', 'pl
 export const TASK_STATES = ['queued', 'building', 'checking', 'done', 'fixing', 'disputed', 'escalated', 'needs-you'];
 export const PHASES = ['build', 'verify', 'fixing', 'shipped', 'sync'];
 export const LANES = ['quick', 'standard', 'full'];
-export const FEATURE_KEYS = ['title', 'lane', 'state', 'branch', 'pr', 'worktree', 'builder', 'phase', 'round', 'queued_at', 'verify_sha', 'learn', 'auto_merge', 'after', 'epic', 'stacked_on'];
+export const FEATURE_KEYS = ['title', 'lane', 'state', 'branch', 'pr', 'worktree', 'builder', 'phase', 'round', 'queued_at', 'verify_sha', 'learn', 'auto_merge', 'after', 'epic', 'stacked_on', 'on_hold'];
 export const TASK_KEYS = ['title', 'state', 'round', 'note', 'agent'];
 const NUMERIC = ['round', 'pr'];
 

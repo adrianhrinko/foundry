@@ -220,10 +220,10 @@ export function reconcile(b, ctx) {
     else if (!why && f.held?.startsWith('after ')) f.held = null;
   }
 
-  // Auto-start ([run] auto_start): Ready features queue themselves in the order they became ready, unless they share
+  // Auto-start ([run] auto_start): Ready features (not on hold) queue themselves in the order they became ready, unless they share
   // files with work in progress; then they wait (f.held says why) and you can start them anyway.
   if (ctx.autoStart) {
-    for (const f of live.filter((x) => x.state === 'ready' && Object.keys(x.tasks).length).sort((x, y) => (x.ready_since || x.created || '').localeCompare(y.ready_since || y.created || ''))) {
+    for (const f of live.filter((x) => x.state === 'ready' && !x.on_hold && Object.keys(x.tasks).length).sort((x, y) => (x.ready_since || x.created || '').localeCompare(y.ready_since || y.created || ''))) {
       if (waitsFor(f)) continue;
       const ov = overlapsInProgress(b, f);
       if (ov.length) {
@@ -236,9 +236,9 @@ export function reconcile(b, ctx) {
     }
   }
 
-  // Start queued features, oldest first, while fewer than maxParallel are in progress.
+  // Start queued features, oldest first, while fewer than maxParallel are in progress; ones on hold (f.on_hold) wait.
   // Each gets its own builder (builder-<slug>) in its own Herdr space; it stays until the feature is merged.
-  for (const f of live.filter((x) => x.state === 'queued').sort((x, y) => (x.queued_at || '').localeCompare(y.queued_at || ''))) {
+  for (const f of live.filter((x) => x.state === 'queued' && !x.on_hold).sort((x, y) => (x.queued_at || '').localeCompare(y.queued_at || ''))) {
     if (running >= ctx.maxParallel) break;
     if (waitsFor(f)) continue;
     running += 1;

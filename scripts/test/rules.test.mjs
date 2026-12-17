@@ -274,3 +274,16 @@ test('dependencies: a feature waits until its predecessors merge; stacked on one
   ev(b, 'done first fix abc');
   assert.equal(b.features.second.needs_sync, true);
 });
+
+test('on hold: a ready or queued feature on hold never starts; released, it carries on', () => {
+  const b = board(['q', ['T1']]);
+  const r = newFeature('r', 'r', 'quick', 'ready');
+  r.tasks.T1 = newTask('t', 'queued', { files: ['src/r.ts'] });
+  b.features.r = r;
+  b.features.q.on_hold = 'needs a spike';
+  r.on_hold = 'blocker';
+  assert.deepEqual(kinds(reconcile(b, ctx({ autoStart: true, maxParallel: 3 }))), [], 'neither starts');
+  assert.equal(r.state, 'ready');
+  b.features.q.on_hold = null; r.on_hold = null;
+  assert.deepEqual(kinds(reconcile(b, ctx({ autoStart: true, maxParallel: 3 }))), ['builder-q:build:q', 'builder-r:build:r']);
+});

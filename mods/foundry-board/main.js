@@ -26,6 +26,11 @@ const CARD_COL_W = 150, EMPTY_COL_W = 36;
 const DELETABLE = ["idea", "specced", "researching", "planning", "planned", "ready"];
 // Dependencies (f.after, f.epic): the same rules as blockers()/depth() in scripts/lib/store.mjs.
 const PRE = ["idea", "specced", "researching", "planning", "planned", "ready", "queued"]; // not started yet
+// On hold (f.on_hold = why): parked in its column, dashed and faded; the dispatcher never starts or builds it.
+// Not while a builder is at work (building, review). Hold offers these reasons.
+const HOLDABLE = [...PRE, "needs-you"];
+const HOLD_REASONS = ["Blocker", "Needs a spike", "Waits on other tickets", "Needs a decision"];
+const holdColor = (t) => t.warning ?? t.ansi3 ?? t.blocked;
 function blockers(b, f) {
   const hard = [], review = [];
   for (const s of f.after || []) {
@@ -154,6 +159,23 @@ export default class FoundryBoard extends View {
           .on_click((_e, ecx) => { this.tryPick = null; this.act("Try", `${this.scripts}/try`, [f.slug, x.name, "--replace"]); ecx.notify(); }))));
   }
 
+  // Hold: a menu of reasons; the reason goes on the card. Resume clears it (and the dispatcher picks it up again).
+  setHold(f, why) {
+    this.holdPick = false;
+    this.act(why ? "Hold" : "Resume", `${this.scripts}/board`, ["feature", "set", f.slug, `on_hold=${why}`, "--project", this.project]);
+  }
+
+  holdMenu(f, t) {
+    return Popover.new(`hold-${f.slug}`).anchor("top_right").open(Boolean(this.holdPick))
+      .on_open_change((open, cx) => { this.holdPick = open; cx.notify(); })
+      .trigger(this.btnLook(t, "hold", "Hold"))
+      .content(v_flex().mt(4).p(4).gap(1).min_w(200).rounded(8).bg(t.popover ?? t.raised).border_1().border_color(t.border).shadow_lg()
+        .child(div().px(8).pt(4).pb(2).text_size(11.5).text_color(t.muted).child("Put on hold: why?"))
+        .children(HOLD_REASONS.map((why) => div().id(`hold-${why}`).px(8).py(6).rounded(6).text_size(12.5).text_color(t.foreground)
+          .cursor_pointer().hover((h) => h.bg(t.hover)).child(why)
+          .on_click((_e, ecx) => { this.setHold(f, why); ecx.notify(); }))));
+  }
+
   // Deploy: a menu of the base branch's commits not deployed yet (per target); click one to deploy it. Targets that
   // ask to confirm (the default) take a second click.
   async openDeploy() {
@@ -203,7 +225,7 @@ export default class FoundryBoard extends View {
 
   openPage(ecx, f) {
     this.stopEditing();
-    this.page = f.slug; this.tab = ["review", "done"].includes(f.state) ? "overview" : ["queued", "building", "needs-you"].includes(f.state) ? "tasks" : "brief"; this.summary = ""; this.spec = ""; this.msg = null; this.confirmMerge = null; this.confirmStart = null; this.confirmDelete = null; this.tryPick = null; this.taskSel = null;
+    this.page = f.slug; this.tab = ["review", "done"].includes(f.state) ? "overview" : ["queued", "building", "needs-you"].includes(f.state) ? "tasks" : "brief"; this.summary = ""; this.spec = ""; this.msg = null; this.confirmMerge = null; this.confirmStart = null; this.confirmDelete = null; this.tryPick = null; this.holdPick = false; this.taskSel = null;
     this.needReload = true; ecx.notify();
   }
 
@@ -216,13 +238,15 @@ export default class FoundryBoard extends View {
     const sub = [f.lane, f.phase, f.builder].filter(Boolean).join(" · ");
     const bl = PRE.includes(f.state) ? blockers(this.board, f) : { hard: [], soft: null };
     const chain = bl.hard.length ? `⛓ after ${bl.hard.join(", ")}` : bl.soft ? `⛓ after ${bl.soft} (in review: can build on it)` : null;
-    const held = f.state === "ready" && f.held && !f.held.startsWith("after ") ? f.held : null; // other reasons (shared files)
+    const held = f.state === "ready" && f.held && !f.held.startsWith("after ") && !f.on_hold ? f.held : null; // other reasons (shared files)
     return h_flex().id(`card-${f.slug}`).flex_none().w_full().min_w(0).items_stretch().rounded(6).bg(t.raised).overflow_hidden()
-      .border_1().border_color(alert ? t.blocked : inReview ? t.idle : t.border).cursor_pointer().hover((s) => s.bg(t.hover))
+      .border_1().border_color(f.on_hold ? holdColor(t) : alert ? t.blocked : inReview ? t.idle : t.border).cursor_pointer().hover((s) => s.bg(t.hover))
+      .when(Boolean(f.on_hold), (el) => el.border_dashed().opacity(0.7))
       .on_click((_e, ecx) => this.openPage(ecx, f))
       .when(Boolean(f.epic), (el) => el.child(div().w(4).flex_none().bg(epicColor(t, f.epic))))
       .child(v_flex().flex_1().min_w(0).gap(3).px(8).py(7)
-        .child(div().text_size(12.5).text_color(bl.hard.length ? t.muted : t.foreground).font_semibold().child(`${alert ? "⚠ " : ""}${f.title}`))
+        .child(div().text_size(12.5).text_color(bl.hard.length || f.on_hold ? t.muted : t.foreground).font_semibold().child(`${alert ? "⚠ " : ""}${f.title}`))
+        .when(Boolean(f.on_hold), (el) => el.child(div().text_size(11.5).font_semibold().text_color(holdColor(t)).truncate().child(`⏸ On hold · ${f.on_hold}`)))
         .child(h_flex().gap(6).min_w(0)
           .when(Boolean(f.epic) && !this.groupByEpic, (el) => el.child(div().flex_none().text_size(11.5).text_color(epicColor(t, f.epic)).child(f.epic)))
           .child(div().flex_1().min_w(0).text_size(11.5).text_color(t.muted).truncate().child(sub || f.slug)))
@@ -239,10 +263,11 @@ export default class FoundryBoard extends View {
   // order the dispatcher takes them. In progress and Done: newest on top, Done by when it last moved (its merge).
   columnList(title, states, features, doneLimit) {
     const list = features.filter((f) => states.includes(f.state));
-    if (title === "Queued") return list.sort((a, b) => (a.queued_at || "").localeCompare(b.queued_at || ""));
+    const hold = (a, b) => Boolean(a.on_hold) - Boolean(b.on_hold); // on hold: at the bottom of its column
+    if (title === "Queued") return list.sort((a, b) => hold(a, b) || (a.queued_at || "").localeCompare(b.queued_at || ""));
     if (states.every((s) => PRE.includes(s))) {
       const memo = {};
-      return list.sort((a, b) => depth(this.board, a, memo) - depth(this.board, b, memo) || (a.created || "").localeCompare(b.created || ""));
+      return list.sort((a, b) => hold(a, b) || depth(this.board, a, memo) - depth(this.board, b, memo) || (a.created || "").localeCompare(b.created || ""));
     }
     const when = (f) => (title === "Done" ? f.notes?.at(-1)?.at : null) || f.created || "";
     list.sort((a, b) => when(b).localeCompare(when(a)));
@@ -294,14 +319,15 @@ export default class FoundryBoard extends View {
     const color = { done: t.idle, review: t.idle, building: t.working, queued: t.working, "needs-you": t.blocked }[f.state]
       ?? (bl.hard.length ? t.dim : t.foreground);
     return h_flex().id(`node-${f.slug}`).absolute().left(p.x).top(p.y).w(NODE_W).h(NODE_H).items_stretch().rounded(6).overflow_hidden()
-      .bg(t.raised).border_1().border_color(f.state === "needs-you" ? t.blocked : f.state === "review" ? t.idle : t.border)
+      .bg(t.raised).border_1().border_color(f.on_hold ? holdColor(t) : f.state === "needs-you" ? t.blocked : f.state === "review" ? t.idle : t.border)
+      .when(Boolean(f.on_hold), (el) => el.border_dashed().opacity(0.7))
       .cursor_pointer().hover((h) => h.bg(t.hover)).on_click((_e, ecx) => this.openPage(ecx, f))
       .when(Boolean(f.epic), (el) => el.child(div().w(4).flex_none().bg(epicColor(t, f.epic))))
       .child(v_flex().flex_1().min_w(0).px(10).py(8).gap(3)
         .child(div().text_size(12.5).font_semibold().truncate().text_color(bl.hard.length || f.state === "done" ? t.muted : t.foreground).child(f.title))
         .child(h_flex().gap(6).min_w(0)
-          .child(div().flex_none().text_size(11).text_color(color)
-            .child(f.state === "review" ? "in review" : bl.hard.length ? `${f.state} · waits` : bl.soft ? `${f.state} · can stack` : f.state))
+          .child(div().flex_none().text_size(11).text_color(f.on_hold ? holdColor(t) : color)
+            .child(f.on_hold ? "⏸ on hold" : f.state === "review" ? "in review" : bl.hard.length ? `${f.state} · waits` : bl.soft ? `${f.state} · can stack` : f.state))
           .when(Boolean(f.epic), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(epicColor(t, f.epic)).child(f.epic)))));
   }
 
@@ -362,13 +388,16 @@ export default class FoundryBoard extends View {
         .child(div().text_size(17).font_semibold().text_color(t.foreground).truncate().child(f.title))
         .child(div().px(8).py(2).rounded(10).text_size(11.5).bg(f.state === "review" ? t.idle : f.state === "needs-you" ? t.blocked : t.raised)
           .text_color(f.state === "review" || f.state === "needs-you" ? t.background ?? "#000000" : t.muted).child(f.state === "review" ? "ready for review" : f.state))
+        .when(Boolean(f.on_hold), (e) => e.child(div().px(8).py(2).rounded(10).text_size(11.5).bg(holdColor(t)).text_color(t.background ?? "#000000").child("⏸ on hold")))
         .child(div().flex_1())
         .when(f.state === "idea", (e) => e.child(this.btn(t, "spec", "Spec in lead", () => this.act("Spec", `${s}/crew`, ["lead", `/fy:spec ${f.slug}`]), true)))
         .when(f.state === "specced", (e) => e.child(this.btn(t, "plan", "Plan in lead", () => this.act("Plan", `${s}/crew`, ["lead", `/fy:plan ${f.slug}`]), true)))
         .when(["specced", "planning", "planned"].includes(f.state) && Object.keys(f.tasks || {}).length > 0, (e) =>
           e.child(this.btn(t, "ready", "Approve plan", () => this.markReady(f), true)))
-        .when(f.state === "ready" && !bl.hard.length && (!this.autoStart || Boolean(f.held) || Boolean(bl.soft)), (e) => e.child(this.btn(t, "start",
+        .when(f.state === "ready" && !f.on_hold && !bl.hard.length && (!this.autoStart || Boolean(f.held) || Boolean(bl.soft)), (e) => e.child(this.btn(t, "start",
           bl.soft ? `Start on top of ${bl.soft}` : f.held || this.confirmStart === f.slug ? "Start anyway" : "Start", () => this.start(f, Boolean(bl.soft)), true)))
+        .when(Boolean(f.on_hold), (e) => e.child(this.btn(t, "resume", "Resume", () => this.setHold(f, ""), true)))
+        .when(!f.on_hold && HOLDABLE.includes(f.state), (e) => e.child(this.holdMenu(f, t)))
         .when(!["done", "dropped"].includes(f.state) && !this.editing, (e) => e.child(this.btn(t, "edit", "Edit", () => this.startEditing(f))))
         .when(DELETABLE.includes(f.state) && !f.worktree && !this.editing, (e) => e.child(this.btn(t, "delete",
           this.confirmDelete === f.slug ? "Confirm: delete" : "Delete", (_e, ecx) => this.remove(ecx, f))))
@@ -387,13 +416,14 @@ export default class FoundryBoard extends View {
         .when(Boolean(agent), (e) => e.child(this.btn(t, "focus", "Builder", () => run("agent.focus", { terminal: agent })))))
       .child(h_flex().px(14).pt(4).gap(8).flex_wrap().text_size(12).text_color(t.muted)
         .child(`${f.slug} · ${f.lane}${f.branch ? ` · ${f.branch}` : ""}`)
+        .when(Boolean(f.on_hold), (e) => e.child(div().text_color(holdColor(t)).child(`⏸ on hold: ${f.on_hold}`)))
         .when(Boolean(f.attention), (e) => e.child(div().text_color(t.blocked).child(`⚠ ${f.attention}`)))
         .when(Boolean(f.epic), (e) => e.child(div().text_color(epicColor(t, f.epic)).child(`● ${f.epic}`)))
         .when(after.length > 0, (e) => e.child(div().text_color(bl.hard.length ? t.blocked : t.muted)
           .child(`⛓ after ${after.join(", ")}${bl.hard.length && PRE.includes(f.state) ? ": starts once merged" : ""}`)))
         .when(Boolean(f.stacked_on), (e) => e.child(div().child(`on top of ${f.stacked_on}`)))
         .when(unblocks.length > 0, (e) => e.child(div().child(`unblocks ${unblocks.join(", ")}`)))
-        .when(f.state === "ready" && Boolean(f.held) && !f.held.startsWith("after "), (e) => e.child(div().text_color(t.blocked).child(`⏸ ${f.held}`)))
+        .when(f.state === "ready" && !f.on_hold && Boolean(f.held) && !f.held.startsWith("after "), (e) => e.child(div().text_color(t.blocked).child(`⏸ ${f.held}`)))
         .when(Boolean(this.msg), (e) => e.child(div().text_color(t.foreground).child(this.msg))))
       .child(h_flex().px(8).pt(6)
         .child(tab("brief", "Brief"))

@@ -17,6 +17,7 @@ runMain(() => {
   const board = readBoard(project);
   const f = feature(board, slug);
   if (f.state !== 'ready') fail(`${slug} is ${f.state}, not ready`);
+  if (f.on_hold) fail(`${slug} is on hold (${f.on_hold}): resume it first`);
   if (!Object.keys(f.tasks).length) fail(`${slug} has no tasks yet`);
   const bl = blockers(board, f);
   if (bl.hard.length) fail(`${slug} can't start yet: it comes ${blockerText(bl)}`);
