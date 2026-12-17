@@ -346,3 +346,16 @@ test('lead-only reports (planned, researched, plan-reviewed) parse, so board rep
   for (const line of ['planned x: 3 tasks, 2 waves', 'researched x: go → /r.md', 'plan-reviewed x: 1 blockers, 0 should, 2 nits → /p.md'])
     assert.equal(parseReport(line)?.slug, 'x', line);
 });
+
+test('a fix job sent straight to a feature in review (the lead, not feedback) → re-review and verify → back in review', () => {
+  const b = board(['a', ['T1']]);
+  reconcile(b, ctx()); toReview(b, 'a');
+  assert.equal(b.features.a.state, 'review');
+  ev(b, 'done a fix f1'); // nothing moved it to building first
+  assert.equal(b.features.a.state, 'building');
+  const out = reconcile(b, ctx());
+  assert.deepEqual(kinds(out).sort(), ['reviewer-a:review:a', 'verify:a']);
+  ev(b, 'review a: 0 blockers'); ev(b, 'qa a: pass');
+  assert.deepEqual(kinds(reconcile(b, ctx())), ['summary:a']);
+  assert.equal(b.features.a.state, 'review');
+});

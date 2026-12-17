@@ -134,6 +134,8 @@ export function applyEvent(b, ev, ctx) {
         // Features built on top of this one's branch pick up its new commits.
         for (const o of Object.values(b.features)) if (o.stacked_on === f.slug && ACTIVE.includes(o.state) && o.builder) o.needs_sync = true;
         fl.builder = null;
+        // A fix sent straight to a feature in review (the lead's `job builder fix`) goes back through review and verify.
+        if (f.state === 'review') { f.state = 'building'; f.attention = null; }
         f.phase = 'verify';
         if (ev.task === 'fix') f.review = null;
         f.qa = null;
