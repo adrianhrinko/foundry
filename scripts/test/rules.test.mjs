@@ -154,6 +154,23 @@ test('merge: other features in progress sync once their builder is idle; a merge
   assert.deepEqual(kinds(reconcile(b, ctx())), [], 'not twice while syncing');
 });
 
+test('merge check failed ([merge] verify): stays in review, flagged; merged or a sync clears it', () => {
+  const b = board(['a', ['T1']]);
+  reconcile(b, ctx());
+  toReview(b, 'a');
+  assert.deepEqual(parseReport('mergefail a /r/merge-verify/evidence.md'), { kind: 'mergefail', slug: 'a', file: '/r/merge-verify/evidence.md' });
+  const acts = ev(b, 'mergefail a /r/merge-verify/evidence.md');
+  assert.equal(b.features.a.state, 'review');
+  assert.match(b.features.a.attention, /merge check failed.*evidence\.md/);
+  assert.ok(acts.some((x) => x.do === 'notify'));
+  assert.deepEqual(kinds(reconcile(b, ctx())), [], 'nothing starts by itself');
+  ev(b, 'conflict a');
+  assert.equal(b.features.a.attention, null);
+  ev(b, 'mergefail a');
+  ev(b, 'merged a');
+  assert.equal(b.features.a.attention, null);
+});
+
 test('agent blocked → attention; crashed agent with a job is restarted once, twice → you', () => {
   const b = board(['a', ['T1']]);
   reconcile(b, ctx());

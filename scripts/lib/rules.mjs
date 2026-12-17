@@ -27,6 +27,7 @@ export function parseReport(line) {
   if ((m = s.match(/^checked (\S+) (\S+) (pass|fail) (\S+)/))) return { kind: 'checked', slug: m[1], task: m[2], pass: m[3] === 'pass', log: m[4] };
   if ((m = s.match(/^agent (\S+) (\S+)/))) return { kind: 'agent', agent: m[1], status: m[2] };
   if ((m = s.match(/^conflict (\S+)/))) return { kind: 'conflict', slug: m[1] };
+  if ((m = s.match(/^mergefail (\S+)(?: (\S+))?/))) return { kind: 'mergefail', slug: m[1], file: m[2] || null };
   if ((m = s.match(/^learned ([^\s:]+)/))) return { kind: 'learned', slug: m[1] };
   if ((m = s.match(/^ready (\S+)$/))) return { kind: 'ready', slug: m[1] }; // from the board: reconcile now
   if ((m = s.match(/^(planned|researched) ([^\s:]+)/))) return { kind: m[1], slug: m[2] }; // meant for the lead; nothing to route
@@ -169,8 +170,15 @@ export function applyEvent(b, ev, ctx) {
       break;
     case 'conflict': // from scripts/merge: the branch no longer merges cleanly into the base
       if (ACTIVE.includes(f.state) && !f.needs_sync && f.phase !== 'sync') {
-        f.needs_sync = true;
+        f.needs_sync = true; f.attention = null;
         actions.push({ do: 'notify', text: `${f.slug} conflicts with the base branch; ${f.builder} merges it in, then it comes back for review` });
+      }
+      break;
+    case 'mergefail': // from scripts/merge ([merge] verify): the merged result fails its checks; nothing was merged
+      if (f.state === 'review') {
+        f.attention = `merge check failed: the merged result fails its checks${ev.file ? ` (${ev.file})` : ''}`;
+        note(f, 'dispatcher', f.attention);
+        actions.push({ do: 'notify', text: `${f.slug}: ${f.attention}; it stays in review` });
       }
       break;
     case 'blocked':
@@ -209,7 +217,7 @@ export function applyEvent(b, ev, ctx) {
       break;
     case 'feedback': // your review, sent from the annotator (the builder saves it and reports it)
       f.lessons = true;
-      f.state = 'building'; f.phase = 'fixing'; f.round = 0; fl.builder = 'fix';
+      f.state = 'building'; f.phase = 'fixing'; f.round = 0; fl.builder = 'fix'; f.attention = null;
       f.verify_since = ctx.head(f.slug);
       actions.push({ do: 'job', agent: f.builder, role: 'builder', kind: 'fix', slug: f.slug, args: ['--inputs', ev.file, '--note', 'the human\'s review (sent from the annotator): handle every comment and answer each in runs/feedback-<n>-reply.md', '--report', `done ${f.slug} fix <sha>`] });
       break;
@@ -221,7 +229,7 @@ export function applyEvent(b, ev, ctx) {
     case 'closed': {
       const agent = f.builder;
       f.state = ev.kind === 'merged' ? 'done' : 'dropped';
-      f.phase = null; f.builder = null; f.slot = null;
+      f.phase = null; f.builder = null; f.slot = null; f.attention = null;
       actions.push({ do: 'cleanup', slug: f.slug, agent });
       actions.push({ do: 'notify', text: `${f.slug} ${ev.kind === 'merged' ? 'merged' : 'dropped'}; its crew stopped, space closed` });
       if (ev.kind === 'merged') for (const o of Object.values(b.features)) if (o !== f && ACTIVE.includes(o.state) && o.builder) o.needs_sync = true;

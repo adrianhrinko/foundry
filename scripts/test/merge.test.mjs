@@ -87,6 +87,33 @@ test('--auto notes the policy in the commit; undo reverts and puts it back in Id
   assert.match(g(['log', '-1', '--format=%s']), /Revert/);
 });
 
+test('[merge] verify: checks run on the merged result first; a failure leaves the base branch alone', () => {
+  const toml = path.join(repo, '.foundry.toml');
+  fs.writeFileSync(toml, '[checks]\ntest = "! grep -q broken app.txt"\n\n[merge]\nverify = true\n');
+  try {
+    feature('mvgood', 'fine\n');
+    const ok = sh(`${S}/merge`, ['mvgood']);
+    assert.equal(ok.code, 0, ok.out + ok.err);
+    assert.equal(fs.readFileSync(path.join(repo, 'app.txt'), 'utf8'), 'fine\n');
+    assert.match(g(['log', '-1', '--format=%B']), /Feature mvgood \(foundry: mvgood\)/, 'the same merge commit as without verify');
+    assert.equal(g(['rev-list', '--parents', '-n', '1', 'HEAD']).split(' ').length, 3, 'a --no-ff merge commit');
+    sh(`${S}/board`, ['feature', 'set', 'mvgood', 'state=done']);
+
+    feature('mvbad', 'broken\n');
+    const before = g(['rev-parse', 'HEAD']);
+    const bad = sh(`${S}/merge`, ['mvbad']);
+    assert.equal(bad.code, 4, bad.out + bad.err);
+    assert.match(bad.out, /merged result fails its checks.*stays in review/);
+    assert.equal(g(['rev-parse', 'HEAD']), before, 'base branch unchanged');
+    assert.equal(fs.readFileSync(path.join(repo, 'app.txt'), 'utf8'), 'fine\n');
+    assert.equal(board().features.mvbad.state, 'review');
+    assert.match(inbox(), /"mergefail mvbad \S+merge-verify\/evidence\.md"/);
+    const ev = fs.readFileSync(path.join(env.FOUNDRY_HOME, 'm', 'features', 'mvbad', 'runs', 'merge-verify', 'evidence.md'), 'utf8');
+    assert.match(ev, /# Merge check · mvbad into main[\s\S]*result: fail/);
+    assert.ok(!g(['worktree', 'list']).includes('foundry-merge-mvbad'),'throwaway worktree removed');
+  } finally { fs.rmSync(toml); }
+});
+
 test('dependencies: start refuses or asks, stacks on a predecessor in review, merge keeps the order', () => {
   const B = (...a) => sh(`${S}/board`, a);
   B('feature', 'add', 'idea1', '--title', 'Idea');

@@ -71,6 +71,8 @@ export function loadConfig(repo) {
 //   [lock]    name = "…"  checks = ["test"]   machine-wide lock shared by the app and these checks
 //             acceptance = ["emulators:exec"]  task acceptance commands containing any of these take it too (check)
 //             (not needed for ports moved per feature with [ports])
+//   [merge]   auto = "never"|"quick"|"always"  max_lines, review_paths, push   (see lib/policy.mjs)
+//             verify = true   run [checks] on the merged result in a throwaway worktree before the base branch moves
 //   [deploy]  run = "…"  prepare, env (as [app])  checks = ["build"] (names from [checks], run first)
 //             confirm = true (default; false: no second click)   optional: without it there is no deploy anywhere
 //   [dispatch] stall_minutes = 45   a building feature with no report for this long (and no agent working) is flagged once; 0 = off
@@ -130,9 +132,10 @@ export function normalizeConfig(raw) {
   if (!(Array.isArray(cfg.lock.acceptance) && cfg.lock.acceptance.every((x) => typeof x === 'string' && x.trim()))) fail('.foundry.toml: [lock] acceptance must be a list of command fragments');
   if ((cfg.lock.checks.length || cfg.lock.acceptance.length) && !cfg.lock.name) cfg.lock.name = 'default';
   // [merge]: which features may merge without your review (see lib/policy.mjs). Default: none.
-  cfg.merge = { auto: 'never', max_lines: 150, push: Boolean(raw.push_after_merge),
+  cfg.merge = { auto: 'never', max_lines: 150, push: Boolean(raw.push_after_merge), verify: false,
     review_paths: ['**/auth/**', '**/*.rules', '**/.github/**', '**/migrations/**', '**/.env*'], ...(raw.merge || {}) };
   if (!['never', 'quick', 'always'].includes(cfg.merge.auto)) fail('.foundry.toml: [merge] auto must be "never", "quick" or "always"');
+  if (typeof cfg.merge.verify !== 'boolean') fail('.foundry.toml: [merge] verify must be true or false');
   // [run]: auto_start = true queues Ready features by itself (held back while they overlap work in progress).
   cfg.run = { auto_start: true, ...(raw.run || {}) };
   if (typeof cfg.run.auto_start !== 'boolean') fail('.foundry.toml: [run] auto_start must be true or false');

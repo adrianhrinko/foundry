@@ -5,18 +5,22 @@
 // Refuses (changing nothing) when: the feature isn't in review, a feature it comes after isn't merged yet, its worktree has uncommitted changes, your main
 // checkout isn't on the base branch, or your uncommitted changes there would be overwritten.
 // On conflicts: aborts the merge and sends the feature back to its builder to merge the base in (exit 2).
+// [merge] verify = true: the merge is made first in a throwaway worktree at the base branch (worktree_setup runs there),
+// every [checks] command runs on that result, and only if all pass does the base branch move to it (fast-forward).
+// A failure changes nothing: the feature stays in review, flagged, with the evidence in runs/merge-verify/ (exit 4).
 // Success: a --no-ff merge commit whose message is the review summary; optional push (push_after_merge = true).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
-import { fail, git, mainRepo, loadConfig, runMain } from './lib/common.mjs';
-import { readBoard, feature } from './lib/store.mjs';
+import { fail, git, mainRepo, loadConfig, runMain, worktreesHome } from './lib/common.mjs';
+import { readBoard, feature, featureDir } from './lib/store.mjs';
+import { runChecks } from './lib/verify.mjs';
 
 const S = import.meta.dirname;
 const report = (line) => execFileSync(path.join(S, 'board'), ['report', line, '--from', process.argv.includes('--auto') ? 'dispatcher' : 'human'], { stdio: 'ignore' });
 
-runMain(() => {
+runMain(async () => {
   const slug = process.argv[2] || fail('usage: merge <slug> [--auto]');
   const auto = process.argv.includes('--auto');
   const repo = mainRepo();
@@ -36,22 +40,52 @@ runMain(() => {
   const summary = execFileSync(path.join(S, 'summary'), [slug, '--write'], { encoding: 'utf8' });
   const msg = path.join(os.tmpdir(), `foundry-merge-${slug}-${process.pid}.txt`);
   fs.writeFileSync(msg, `${f.title} (foundry: ${slug})\n\n${summary}${auto ? '\n\nAuto-merged by foundry under the [merge] policy in .foundry.toml.' : ''}`);
-  const r = spawnSync('git', ['merge', '--no-ff', '-F', msg, f.branch], { cwd: repo, encoding: 'utf8' });
-  fs.rmSync(msg, { force: true });
-  if (r.status !== 0) {
-    const conflicted = spawnSync('git', ['diff', '--name-only', '--diff-filter=U'], { cwd: repo, encoding: 'utf8' }).stdout.trim();
+  // The merge itself, in cwd: null when it went through, else the exit code (conflicts are sent back to the builder).
+  const mergeIn = (cwd) => {
+    const r = spawnSync('git', ['merge', '--no-ff', '-F', msg, f.branch], { cwd, encoding: 'utf8' });
+    if (r.status === 0) return null;
+    const conflicted = spawnSync('git', ['diff', '--name-only', '--diff-filter=U'], { cwd, encoding: 'utf8' }).stdout.trim();
+    if (fs.existsSync(path.resolve(cwd, git(['rev-parse', '--git-path', 'MERGE_HEAD'], cwd)))) spawnSync('git', ['merge', '--abort'], { cwd });
     if (conflicted) {
-      spawnSync('git', ['merge', '--abort'], { cwd: repo });
       report(`conflict ${slug}`);
       console.log(`conflicts with ${cfg.base_branch} in: ${conflicted.split('\n').join(', ')}. Nothing was merged; ${f.builder} merges ${cfg.base_branch} into its branch and it comes back for review.`);
-      process.exitCode = 2;
-      return;
+      return 2;
     }
-    if (fs.existsSync(path.join(repo, '.git', 'MERGE_HEAD'))) spawnSync('git', ['merge', '--abort'], { cwd: repo });
     console.log(`not merged: ${(r.stderr || r.stdout).trim().split('\n').slice(0, 6).join(' / ')}`);
-    process.exitCode = 3;
-    return;
+    return 3;
+  };
+
+  const code = cfg.merge.verify ? await verifiedMerge() : mergeIn(repo);
+  fs.rmSync(msg, { force: true });
+  if (code) { process.exitCode = code; return; }
+
+  // [merge] verify: merge and check in a throwaway worktree; the base branch moves only when every check passes.
+  async function verifiedMerge() {
+    const wt2 = path.join(worktreesHome(), project, `foundry-merge-${slug}`);
+    const drop = () => { spawnSync('git', ['worktree', 'remove', '--force', wt2], { cwd: repo }); fs.rmSync(wt2, { recursive: true, force: true }); };
+    drop();
+    git(['worktree', 'add', '--detach', wt2, cfg.base_branch], repo);
+    try {
+      const c = mergeIn(wt2);
+      if (c) return c;
+      for (const step of cfg.worktree_setup) {
+        const s = spawnSync(step, { cwd: wt2, shell: true, encoding: 'utf8', env: { ...process.env, ROOT: repo } });
+        if (s.status !== 0) { console.log(`not merged: worktree_setup failed in the merge check worktree: ${step}`); return 3; }
+      }
+      const runs = path.join(featureDir(project, slug), 'runs', 'merge-verify');
+      const evidence = path.join(runs, 'evidence.md');
+      const v = await runChecks({ cfg, project, dir: wt2, evidence, logDir: runs, title: `Merge check · ${slug} into ${cfg.base_branch}`, what: `merge ${slug}` });
+      if (!v.pass) {
+        report(`mergefail ${slug} ${evidence}`);
+        console.log(`not merged: the merged result fails its checks: ${v.line}. ${cfg.base_branch} is unchanged; ${slug} stays in review.`);
+        return 4;
+      }
+      const ff = spawnSync('git', ['merge', '--ff-only', git(['rev-parse', 'HEAD'], wt2)], { cwd: repo, encoding: 'utf8' });
+      if (ff.status !== 0) { console.log(`not merged: ${(ff.stderr || ff.stdout).trim().split('\n').slice(0, 6).join(' / ')}`); return 3; }
+      return null;
+    } finally { drop(); }
   }
+
   const sha = git(['rev-parse', '--short', 'HEAD'], repo);
   let pushed = '';
   if (cfg.merge.push) {

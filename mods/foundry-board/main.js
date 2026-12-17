@@ -234,7 +234,7 @@ export default class FoundryBoard extends View {
   card(f, t) {
     const tasks = Object.values(f.tasks || {});
     const done = tasks.filter((x) => x.state === "done").length;
-    const alert = f.state === "needs-you", inReview = f.state === "review";
+    const inReview = f.state === "review", alert = f.state === "needs-you" || (inReview && Boolean(f.attention)); // attention in review: the merge check failed
     const sub = [f.lane, f.phase, f.builder].filter(Boolean).join(" · ");
     const bl = PRE.includes(f.state) ? blockers(this.board, f) : { hard: [], soft: null };
     const chain = bl.hard.length ? `⛓ after ${bl.hard.join(", ")}` : bl.soft ? `⛓ after ${bl.soft} (in review: can build on it)` : null;
