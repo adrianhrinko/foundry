@@ -105,7 +105,7 @@ test('try --targets lists them; app-run runs the chosen target with its env, ROO
   assert.notEqual(sh('node', [`${S}/app-run`, 'main', r2, 'web'], r2).code, 0);
 });
 
-test('check: acceptance commands matching [lock] acceptance wait for the lock; others run at once', async () => {
+test('check: an acceptance command matching [lock] acceptance takes the lock for the whole acceptance run', async () => {
   const r3 = path.join(tmp, 'emu');
   fs.mkdirSync(r3);
   g(['init', '-q', '-b', 'main'], r3); g(['config', 'user.email', 't@t'], r3); g(['config', 'user.name', 't'], r3);
@@ -113,7 +113,7 @@ test('check: acceptance commands matching [lock] acceptance wait for the lock; o
   g(['add', '.'], r3); g(['commit', '-qm', 'init'], r3);
   sh(`${S}/board`, ['init'], r3);
   sh(`${S}/board`, ['feature', 'add', 'e', '--title', 'E'], r3);
-  const contract = JSON.stringify({ files: ['a.txt'], acceptance: ['echo plain', 'echo emulators:exec run'] });
+  const contract = JSON.stringify({ files: ['a.txt'], acceptance: ['cat "$FOUNDRY_HOME/locks/emu-test/owner.json"', 'echo emulators:exec run'] });
   assert.equal(sh(`${S}/board`, ['task', 'add', 'e', 'T1', '--title', 't', '--contract', contract], r3).code, 0);
   assert.equal(sh(`${S}/worktree`, ['create', 'e'], r3).code, 0);
   const w = sh(`${S}/worktree`, ['path', 'e'], r3).out;
@@ -133,8 +133,8 @@ test('check: acceptance commands matching [lock] acceptance wait for the lock; o
   assert.match(r.out, /check e\/T1: PASS/);
   assert.ok(Date.now() - t0 >= 2000, 'it waited for the holder');
   const log = fs.readFileSync(path.join(env.FOUNDRY_HOME, 'emu', 'features', 'e', 'runs', 'T1', 'check.log'), 'utf8');
-  assert.match(log, /acceptance: echo emulators:exec run → exit 0\nwaited for lock "emu-test" held by other \(check x T9\)/);
-  assert.doesNotMatch(log, /acceptance: echo plain → exit 0\nwaited/);
+  assert.match(log, /acceptance: cat .* → exit 0\nwaited for lock "emu-test" held by other \(check x T9\)\n.*"what":"check e T1"/, 'the first command already runs under the lock');
+  assert.doesNotMatch(log, /acceptance: echo emulators:exec run → exit 0\nwaited/, 'taken once, not per command');
   assert.equal(fs.existsSync(path.join(env.FOUNDRY_HOME, 'locks', 'emu-test')), false, 'lock released');
   assert.throws(() => normalizeConfig(parseToml('[lock]\nacceptance = "emulators:exec"\n')), /acceptance must be a list/);
 });
