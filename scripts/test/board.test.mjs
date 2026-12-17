@@ -139,3 +139,20 @@ test('dependencies: after/epic, unknown and cycles rejected, queue guard, next i
   assert.equal(run('feature', 'set', 'collab', 'after=').code, 0);
   assert.equal(run('feature', 'rm', 'collab').code, 0);
 });
+
+test('report: valid lines reach the inbox; malformed or unknown ones fail with exit 2 and send nothing', () => {
+  run('feature', 'add', 'rep', '--title', 'rep');
+  run('task', 'add', 'rep', 'T1', '--title', 't1');
+  const inbox = path.join(home, 'demo', 'inbox.jsonl');
+  const lines = () => (fs.existsSync(inbox) ? fs.readFileSync(inbox, 'utf8').trim().split('\n').filter(Boolean).length : 0);
+  const n = lines();
+  assert.equal(run('report', 'done rep T1 abc1234', '--from', 'builder-rep').code, 0);
+  assert.equal(lines(), n + 1);
+  const bad = run('report', 'all done with rep');
+  assert.equal(bad.code, 2);
+  assert.match(bad.err, /not a report line[\s\S]*done <slug>/);
+  assert.equal(run('report', 'done rep T7 abc1234').code, 2);
+  assert.equal(run('report', 'done nope T1 abc1234').code, 2);
+  assert.equal(run('report', 'done rep T1 <short-sha>').code, 2);
+  assert.equal(lines(), n + 1, 'nothing sent for rejected lines');
+});

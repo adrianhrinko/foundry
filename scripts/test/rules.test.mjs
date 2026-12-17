@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseReport, applyEvent, reconcile, attentionState } from '../lib/rules.mjs';
+import { parseReport, applyEvent, reconcile, attentionState, reportProblem } from '../lib/rules.mjs';
 import { newBoard, newFeature, newTask } from '../lib/store.mjs';
 
 const ctx = (o = {}) => ({ maxRounds: 2, maxParallel: 2, head: () => 'h0', ...o });
@@ -286,4 +286,41 @@ test('on hold: a ready or queued feature on hold never starts; released, it carr
   assert.equal(r.state, 'ready');
   b.features.q.on_hold = null; r.on_hold = null;
   assert.deepEqual(kinds(reconcile(b, ctx({ autoStart: true, maxParallel: 3 }))), ['builder-q:build:q', 'builder-r:build:r']);
+});
+
+test('reportProblem: unknown feature or task, or a placeholder sha, is rejected; fix/sync/verify targets are fine', () => {
+  const b = board(['a', ['T1']]);
+  assert.equal(reportProblem(b, parseReport('done a T1 abc1234')), null);
+  assert.equal(reportProblem(b, parseReport('done a fix abc1234')), null);
+  assert.equal(reportProblem(b, parseReport('resolved a verify: ok')), null);
+  assert.equal(reportProblem(b, parseReport('planned a: 3 tasks, 2 waves')), null);
+  assert.match(reportProblem(b, parseReport('done zz T1 abc1234')), /no feature "zz"/);
+  assert.match(reportProblem(b, parseReport('done a T9 abc1234')), /no task "T9"/);
+  assert.match(reportProblem(b, parseReport('done a T1 <short-sha>')), /not a commit sha/);
+  assert.match(reportProblem(b, parseReport('blocked <slug>: x')), /no feature/);
+});
+
+test('watchdog: a building feature with no report for stall_minutes, no agent working → flagged once; a report resets it', () => {
+  const b = board(['a', ['T1', 'T2']]);
+  const t0 = Date.parse('2026-12-02T10:00:00Z'), min = 60_000;
+  const at = (m) => ctx({ now: t0 + m * min, stallMinutes: 45 });
+  const notes = (acts) => acts.filter((x) => x.do === 'notify').map((x) => x.text);
+  reconcile(b, at(0));
+  assert.deepEqual(notes(reconcile(b, at(44))), []);
+  applyEvent(b, parseReport('agent builder-a working'), at(44));
+  assert.deepEqual(notes(reconcile(b, at(50))), [], 'its builder is working');
+  applyEvent(b, parseReport('agent builder-a idle'), at(50));
+  b.idle = {}; // keep the resume-a-stopped-builder rule out of this test
+  const first = notes(reconcile(b, at(50)));
+  assert.equal(first.length, 1);
+  assert.match(first[0], /a: no progress for 50 min/);
+  assert.equal(b.features.a.state, 'building', 'no state change');
+  assert.match(b.features.a.notes.at(-1).text, /no progress/);
+  assert.deepEqual(notes(reconcile(b, at(90))), [], 'once');
+  applyEvent(b, parseReport('done a T1 abc1234'), at(91));
+  assert.equal(b.features.a.stalled, null);
+  assert.equal(notes(reconcile(b, at(140))).length, 1, 'flagged again after a new quiet spell');
+  const off = board(['o', ['T1']]);
+  reconcile(off, ctx({ now: t0, stallMinutes: 0 }));
+  assert.deepEqual(notes(reconcile(off, ctx({ now: t0 + 600 * min, stallMinutes: 0 }))), [], '0 = off');
 });

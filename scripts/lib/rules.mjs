@@ -29,6 +29,31 @@ export function parseReport(line) {
   if ((m = s.match(/^conflict (\S+)/))) return { kind: 'conflict', slug: m[1] };
   if ((m = s.match(/^learned ([^\s:]+)/))) return { kind: 'learned', slug: m[1] };
   if ((m = s.match(/^ready (\S+)$/))) return { kind: 'ready', slug: m[1] }; // from the board: reconcile now
+  if ((m = s.match(/^(planned|researched) ([^\s:]+)/))) return { kind: m[1], slug: m[2] }; // meant for the lead; nothing to route
+  return null;
+}
+
+// What `board report` accepts, shown to an agent whose line didn't parse.
+export const REPORT_FORMATS = [
+  'done <slug> <task|fix|sync> <sha>',
+  'review <slug>: <n> blockers, … → <file>',
+  'qa <slug>: pass|fail …',
+  'blocked|disputed|resolved|escalated <slug> [<task>]: <why, one line>',
+  'feedback <slug> <file>',
+  'merged|closed <slug>',
+  'checked <slug> <task> pass|fail <log>',
+  'conflict <slug>',
+  'learned <slug>: …',
+  'planned|researched <slug>: …',
+];
+
+// Why a parsed report can't be routed against this board, or null. Task-like targets that aren't tasks: fix, sync, verify.
+export function reportProblem(b, ev) {
+  if (!ev.slug) return null;
+  const f = b.features[ev.slug];
+  if (!f) return `no feature "${ev.slug}" on the board`;
+  if (ev.task && !['fix', 'sync', 'verify'].includes(ev.task) && !f.tasks[ev.task]) return `${ev.slug} has no task "${ev.task}" (tasks: ${Object.keys(f.tasks).join(', ') || 'none'})`;
+  if (ev.kind === 'done' && !/^[0-9a-f]{4,40}$/i.test(ev.sha)) return `"${ev.sha}" is not a commit sha: use git rev-parse --short HEAD`;
   return null;
 }
 
@@ -100,6 +125,7 @@ export function applyEvent(b, ev, ctx) {
   const f = b.features[ev.slug];
   if (!f) return [{ do: 'log', text: `ignored report for unknown feature: ${ev.slug}` }];
   const fl = inflight(f);
+  f.last_event = new Date(ctx.now ?? Date.now()).toISOString(); f.stalled = null; // progress: the watchdog starts over
 
   switch (ev.kind) {
     case 'done': {
@@ -243,7 +269,7 @@ export function reconcile(b, ctx) {
     if (waitsFor(f)) continue;
     running += 1;
     const agent = `builder-${f.slug}`;
-    Object.assign(f, { builder: agent, state: 'building', phase: 'build', round: 0, review: null, qa: null });
+    Object.assign(f, { builder: agent, state: 'building', phase: 'build', round: 0, review: null, qa: null, last_event: new Date(ctx.now ?? Date.now()).toISOString(), stalled: null });
     const fl = inflight(f); fl.builder = 'build';
     for (const t of Object.values(f.tasks)) if (t.state === 'queued') t.state = 'building';
     actions.push({ do: 'start', slug: f.slug, agent });
@@ -334,6 +360,22 @@ export function reconcile(b, ctx) {
     f.resumed = key; fl.builder = 'build';
     actions.push({ do: 'log', text: `${f.slug}: ${f.builder} stopped with ${key} unfinished; sending them again` });
     actions.push({ do: 'job', agent: f.builder, role: 'builder', kind: 'build', slug: f.slug, args: ['--tasks', key, '--note', `Continue the build: ${key} are not done yet.`] });
+  }
+
+  // Watchdog ([dispatch] stall_minutes, 0 = off): a building feature with no report for that long while none of its
+  // agents is working gets flagged once (note + notify), no state change. Any report for it starts the clock again.
+  const stallMs = (ctx.stallMinutes ?? 45) * 60_000;
+  if (stallMs > 0) {
+    for (const f of live.filter((x) => x.state === 'building' && !x.stalled)) {
+      if (!f.last_event) { f.last_event = new Date(now).toISOString(); continue; } // boards from before the watchdog
+      const since = Date.parse(f.last_event);
+      if (now - since < stallMs) continue;
+      if ([f.builder, reviewerOf(f), architectOf(f)].some((a) => a && b.worked?.[a])) continue;
+      const mins = Math.round((now - since) / 60_000);
+      f.stalled = new Date(now).toISOString();
+      note(f, 'dispatcher', `no progress for ${mins} min`);
+      actions.push({ do: 'notify', text: `${f.slug}: no progress for ${mins} min (${f.phase || 'build'}); check ${f.builder || 'its crew'}` });
+    }
   }
   return actions;
 }

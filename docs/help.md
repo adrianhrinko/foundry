@@ -124,6 +124,7 @@ ask for one in words and the lead gives you the command.
 | `[merge] auto` | `never` (default) · `quick` · `always`: which features may merge without your review. |
 | `[merge] max_lines`, `review_paths`, `push` | Guardrails for auto-merge (size, sensitive paths); push the base branch after merges. |
 | `[run] auto_start` | `true` (default): Ready features start by themselves, in order; one that shares files with work in progress waits. `false`: you start them. |
+| `[dispatch] stall_minutes` | `45` (default): a building feature with no report for this long, while none of its agents is working, is flagged once (board note + *blocked*); `0` turns it off. |
 
 Auto-merge happens only when: the agent review approves, all checks pass, no agent decisions or disputes, ≤ 1 fix round,
 ≤ `max_lines`, nothing in `review_paths` touched. Otherwise the feature waits for you, with the reason.
@@ -133,7 +134,7 @@ Auto-merge happens only when: the agent review approves, all checks pass, no age
 | Who | What | Where |
 |---|---|---|
 | **lead** | your Claude session; talk to it in plain words or use the commands: status, issues, specs, plans; hands all code work to the crew and changes code only when you say so explicitly. `/fy:up` keeps this role in `CLAUDE.local.md` (main checkout, kept out of git) | your tab, named `lead` |
-| **dispatcher** | no-LLM script, always on: routes reports, runs checks/verify, starts agents when there's a job, merges by policy, flags you (shows *blocked*); restarts itself with the new code after a foundry update, once no check is running | `dispatcher` tab |
+| **dispatcher** | no-LLM script, always on: routes reports (`board report` rejects a malformed line or an unknown feature/task with exit 2, so the agent resends it), runs checks/verify, starts agents when there's a job, merges by policy, flags you (shows *blocked*); restarts itself with the new code after a foundry update, once no check is running | `dispatcher` tab |
 | **builder-&lt;slug&gt;** | builds one feature, commits locally, never pushes or merges; from start to merge | the feature's own space |
 | **reviewer-&lt;slug&gt;** | reviews the feature before you see it; from its first review to merge (keeps its findings for re-reviews) | the feature's own space |
 | **researcher-&lt;slug&gt;** | tech spike before planning: tests external APIs, dependencies and platform/account constraints from a scratch folder, writes `research.md` for you and the architect; never touches the repo; stops after it | `researcher · <slug>` tab |

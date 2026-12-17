@@ -72,6 +72,7 @@ export function loadConfig(repo) {
 //             acceptance = ["emulators:exec"]  task acceptance commands containing any of these take it too (check)
 //   [deploy]  run = "…"  prepare, env (as [app])  checks = ["build"] (names from [checks], run first)
 //             confirm = true (default; false: no second click)   optional: without it there is no deploy anywhere
+//   [dispatch] stall_minutes = 45   a building feature with no report for this long (and no agent working) is flagged once; 0 = off
 //   [deploy.targets.<name>]  label = "…" plus any [deploy] key (staging, prod…); the first one is the default
 export function normalizeConfig(raw) {
   const cfg = { base_branch: 'main', worktree_setup: [], max_fix_rounds: 2, builders: 2, ...raw };
@@ -118,6 +119,8 @@ export function normalizeConfig(raw) {
   // [run]: auto_start = true queues Ready features by itself (held back while they overlap work in progress).
   cfg.run = { auto_start: true, ...(raw.run || {}) };
   if (typeof cfg.run.auto_start !== 'boolean') fail('.foundry.toml: [run] auto_start must be true or false');
+  cfg.dispatch = { stall_minutes: 45, ...(raw.dispatch || {}) };
+  if (!(Number.isFinite(cfg.dispatch.stall_minutes) && cfg.dispatch.stall_minutes >= 0)) fail('.foundry.toml: [dispatch] stall_minutes must be a number ≥ 0 (0 = off)');
   return cfg;
 }
 

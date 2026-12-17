@@ -14,7 +14,8 @@
 //   board task get <slug> <id>
 //   board note <slug> <text> [--from role]
 //   board decision <slug> <text> [--from role]      decisions made by agents; shown in the review summary
-//   board report <line> [--from agent]              crew report → inbox for the dispatcher
+//   board report <line> [--from agent]              crew report → inbox for the dispatcher; exit 2 (nothing sent)
+//                                                   when the line doesn't parse or names an unknown feature/task
 //   board waves <slug>                              parallel waves from depends_on (rejects cycles)
 //   board plan <slug>                               write plan.md (waves, task index) and tasks/<id>.md, print plan.md's path
 //   board next                                      what can move now, first things first; what waits for what
@@ -29,6 +30,7 @@ import {
   readBoard, writeBoard, withBoard, feature, task, assign, waves, writePlan, appendInbox,
   blockers, blockerText, checkDeps, depth, successors,
 } from './lib/store.mjs';
+import { parseReport, reportProblem, REPORT_FORMATS } from './lib/rules.mjs';
 
 function parse(argv) {
   const pos = [], opt = {};
@@ -161,6 +163,10 @@ runMain(() => {
     case 'report': {
       const line = [sub, ...rest].filter(Boolean).join(' ');
       if (!line) fail('report <line>');
+      // Checked here, so a malformed line fails for the agent that sent it (exit 2) instead of sitting unrouted.
+      const ev = parseReport(line);
+      const why = ev ? reportProblem(readBoard(project), ev) : `not a report line: ${line}\naccepted:\n${REPORT_FORMATS.map((x) => `  ${x}`).join('\n')}`;
+      if (why) { process.stderr.write(`board: report rejected: ${why}\nnothing was sent; fix the line and report again\n`); process.exitCode = 2; return; }
       return appendInbox(project, { from: opt.from || process.env.FOUNDRY_AGENT || 'unknown', line });
     }
     case 'waves': return console.log(waves(feature(readBoard(project), sub)).map((w, i) => `wave ${i + 1}: ${w.join(' ')}`).join('\n'));
