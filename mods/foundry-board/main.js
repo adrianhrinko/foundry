@@ -290,7 +290,7 @@ export default class FoundryBoard extends View {
 
   // A column's features in order. Not started yet: first things first (dependency depth, then oldest); Queued in the
   // order the dispatcher takes them. In progress and Done: newest on top, Done by when it last moved (its merge).
-  columnList(title, states, features, doneLimit) {
+  columnList(title, states, features) {
     const list = features.filter((f) => states.includes(f.state));
     const hold = (a, b) => Boolean(a.on_hold) - Boolean(b.on_hold); // on hold: at the bottom of its column
     if (title === "Queued") return list.sort((a, b) => hold(a, b) || (a.queued_at || "").localeCompare(b.queued_at || ""));
@@ -299,8 +299,7 @@ export default class FoundryBoard extends View {
       return list.sort((a, b) => hold(a, b) || depth(this.board, a, memo) - depth(this.board, b, memo) || (a.created || "").localeCompare(b.created || ""));
     }
     const when = (f) => (title === "Done" ? f.notes?.at(-1)?.at : null) || f.created || "";
-    list.sort((a, b) => when(b).localeCompare(when(a)));
-    return title === "Done" ? list.slice(0, doneLimit) : list;
+    return list.sort((a, b) => when(b).localeCompare(when(a)));
   }
 
   // Emptiness is per board (not per swimlane), so the lanes' columns line up.
@@ -312,7 +311,7 @@ export default class FoundryBoard extends View {
   boardView(t) {
     const all = Object.values(this.board.features);
     const columns = COLUMNS.map(([title, states]) => {
-      const list = this.columnList(title, states, all, 6);
+      const list = this.columnList(title, states, all);
       return this.colWidth(v_flex(), states).h_full().gap(6).p(6).rounded(8).bg(t.chrome).id(`col-${title}`).overflow_y_scroll()
         .child(h_flex().gap(6).pb(2).min_w(0).child(div().min_w(0).truncate().text_size(11.5).font_semibold().text_color(t.muted).child(title.toUpperCase()))
           .child(div().text_size(11.5).text_color(t.dim).child(String(list.length))))
@@ -338,7 +337,7 @@ export default class FoundryBoard extends View {
         .child(div().text_size(11.5).text_color(t.dim).child(`${fs.filter((f) => f.state === "done").length}/${fs.length} done`)))
       .child(h_flex().items_start().gap(4).children(COLUMNS.map(([title, states]) =>
         this.colWidth(v_flex(), states).min_h(40).gap(6).p(6).rounded(8).bg(t.chrome)
-          .children(this.columnList(title, states, fs, 3).map((f) => this.card(f, t))))));
+          .children(this.columnList(title, states, fs).map((f) => this.card(f, t))))));
     return v_flex().id("lanes").flex_1().min_h(0).overflow_y_scroll().gap(10).pt(10).pb(16).child(head).children(lanes.map(lane));
   }
 
@@ -681,13 +680,13 @@ export default class FoundryBoard extends View {
           div().id(`view-${id}`).px(12).py(5).text_size(12.5).cursor_pointer().bg(this.view === id ? t.selected ?? t.hover : t.raised)
             .text_color(this.view === id ? t.foreground : t.muted).hover((h) => h.bg(t.hover))
             .on_click((_e, ecx) => { this.view = id; ecx.notify(); }).child(label))))
-        .child(div().flex_1())
-        .child(this.btn(t, "autopilot", this.autopilot ? "Autopilot: on" : "Autopilot: off",
-          () => this.act(this.autopilot ? "Autopilot off" : "Autopilot on", `${this.scripts}/config`, ["set", "autopilot.on", this.autopilot ? "false" : "true"]), this.autopilot))
         .when(this.view === "board" && all.some((x) => x.epic), (el) => el.child(this.btn(t, "group", this.groupByEpic ? "Group: epic" : "Group: none",
           (_e, ecx) => { this.groupByEpic = !this.groupByEpic; ecx.notify(); })))
         .when(this.view === "graph", (el) => el.child(this.btn(t, "show-done", this.showDone ? "Done: shown" : "Done: hidden",
           (_e, ecx) => { this.showDone = !this.showDone; ecx.notify(); })))
+        .child(div().flex_1())
+        .child(this.btn(t, "autopilot", this.autopilot ? "Autopilot: on" : "Autopilot: off",
+          () => this.act(this.autopilot ? "Autopilot off" : "Autopilot on", `${this.scripts}/config`, ["set", "autopilot.on", this.autopilot ? "false" : "true"]), this.autopilot))
         .when(this.hasApp, (el) => el.child(this.tryMenu({ slug: "main" }, t)))
         .when(this.hasDeploy, (el) => el.child(this.deployMenu(t))))
       .when(needs.length > 0, (el) => el.child(this.needsYouStrip(needs, t)))
