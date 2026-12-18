@@ -171,6 +171,24 @@ test('merge check failed ([merge] verify): stays in review, flagged; merged or a
   assert.equal(b.features.a.attention, null);
 });
 
+test('merge check failed → Send to builder (mergefix): fix round with the evidence, then back through review', () => {
+  const b = board(['a', ['T1']]);
+  reconcile(b, ctx());
+  toReview(b, 'a');
+  ev(b, 'mergefail a /r/merge-verify/evidence.md');
+  assert.deepEqual(parseReport('mergefix a /r/merge-verify/evidence.md'), { kind: 'mergefix', slug: 'a', file: '/r/merge-verify/evidence.md' });
+  const acts = ev(b, 'mergefix a /r/merge-verify/evidence.md');
+  const f = b.features.a;
+  assert.equal(f.state, 'building');
+  assert.equal(f.phase, 'fixing');
+  assert.equal(f.attention, null);
+  const job = acts.find((x) => x.do === 'job');
+  assert.equal(job.kind, 'fix');
+  assert.ok(job.args.includes('/r/merge-verify/evidence.md'));
+  assert.match(job.args.join(' '), /Merge the base branch into your branch first/);
+  assert.deepEqual(ev(b, 'mergefix a /r/x.md')[0].do, 'log', 'only while in review');
+});
+
 test('agent blocked → attention; crashed agent with a job is restarted once, twice → you', () => {
   const b = board(['a', ['T1']]);
   reconcile(b, ctx());

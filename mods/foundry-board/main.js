@@ -88,6 +88,22 @@ function graphLayout(b, showDone) {
   return { nodes, pos, edges, loose: shown.filter((f) => !linked.has(f.slug)),
     w: PAD * 2 + cols.length * NODE_W + Math.max(0, cols.length - 1) * GAP_X, h: PAD * 2 + rows * NODE_H + Math.max(0, rows - 1) * GAP_Y };
 }
+// A running merge (scripts/merge writes ~/.foundry/<p>/merge-<slug>.json): "test (4/5) · 1m40s".
+const elapsed = (iso) => { const s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000)); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`; };
+const mergeLine = (m) => `${m.step} (${m.steps.indexOf(m.step) + 1}/${m.steps.length}) · ${elapsed(m.since)}`;
+const MERGE_FAILED = "merge check failed";
+// From a merge check's evidence.md: the checks that failed and the first error-looking lines of each.
+function mergeFailures(md) {
+  const out = [];
+  for (const sec of (md || "").split(/^## /m).slice(1)) {
+    const m = sec.match(/^(\S+) failed/);
+    if (!m) continue;
+    const body = (sec.split("```")[1] || "").split("\n").filter((l) => l.trim());
+    const errs = body.filter((l) => /error|fail|cannot|not found|✗/i.test(l));
+    out.push({ name: m[1], lines: (errs.length ? errs : body.slice(-6)).slice(0, 6) });
+  }
+  return out;
+}
 const parse = (text, fallback) => { try { return text ? JSON.parse(text) : fallback; } catch { return fallback; } };
 export default class FoundryBoard extends View {
   init(_props, cx) {
@@ -96,7 +112,7 @@ export default class FoundryBoard extends View {
     this.scripts = p.scripts;
     this.repo = p.repo;
     this.dir = `${home()}/.foundry/${p.project}`;
-    this.board = null; this.crew = {}; this.msg = null; this.confirmMerge = null; this.tryPick = null; this.targets = [];
+    this.board = null; this.crew = {}; this.msg = null; this.confirmMerge = null; this.merging = {}; this.evidence = ""; this.showEvidence = false; this.tryPick = null; this.targets = [];
     this.page = null; this.view = "board"; this.showDone = false; this.groupByEpic = false; this.tab = "brief"; this.summary = ""; this.spec = ""; this.editing = null;
     this.reload(cx);
     // Redraws after clicks and background actions: handlers set flags, this loop (a live context) applies them.
@@ -105,6 +121,7 @@ export default class FoundryBoard extends View {
       for (let i = 1; ; i++) {
         await cx.sleep(200);
         if (this.page && i % 10 === 0) this.needReload = true; // the page's files (spec, summary) aren't watched
+        if (i % 5 === 0 && Object.keys(this.merging).length) this.dirty = true; // a running merge's clock
         if (this.needReload) { this.needReload = false; await this.reload(cx); }
         else if (this.dirty) { this.dirty = false; cx.notify(); }
       }
@@ -122,9 +139,16 @@ export default class FoundryBoard extends View {
     this.hasApp = /^\s*\[app[\].]/m.test(toml) || /^\s*run_app\s*=/m.test(toml);
     this.hasDeploy = /^\s*\[deploy[\].]/m.test(toml);
     this.deploying = parse(await readTextFile(`${this.dir}/deploy.json`), null);
+    const merging = {};
+    for (const f of Object.values(this.board?.features ?? {}).filter((x) => x.state === "review")) {
+      const m = parse(await readTextFile(`${this.dir}/merge-${f.slug}.json`), null);
+      if (m?.steps) merging[f.slug] = m;
+    }
+    this.merging = merging;
     if (this.page) {
       this.summary = (await readTextFile(`${this.dir}/features/${this.page}/runs/summary.md`)) ?? "";
       this.spec = (await readTextFile(`${this.dir}/features/${this.page}/spec.md`)) ?? "";
+      this.evidence = (await readTextFile(`${this.dir}/features/${this.page}/runs/merge-verify/evidence.md`)) ?? "";
     }
     cx.notify();
   }
@@ -225,7 +249,7 @@ export default class FoundryBoard extends View {
 
   openPage(ecx, f) {
     this.stopEditing();
-    this.page = f.slug; this.tab = ["review", "done"].includes(f.state) ? "overview" : ["queued", "building", "needs-you"].includes(f.state) ? "tasks" : "brief"; this.summary = ""; this.spec = ""; this.msg = null; this.confirmMerge = null; this.confirmStart = null; this.confirmDelete = null; this.tryPick = null; this.holdPick = false; this.taskSel = null;
+    this.showEvidence = false; this.page = f.slug; this.tab = ["review", "done"].includes(f.state) ? "overview" : ["queued", "building", "needs-you"].includes(f.state) ? "tasks" : "brief"; this.summary = ""; this.spec = ""; this.msg = null; this.confirmMerge = null; this.confirmStart = null; this.confirmDelete = null; this.tryPick = null; this.holdPick = false; this.taskSel = null;
     this.needReload = true; ecx.notify();
   }
 
@@ -234,7 +258,8 @@ export default class FoundryBoard extends View {
   card(f, t) {
     const tasks = Object.values(f.tasks || {});
     const done = tasks.filter((x) => x.state === "done").length;
-    const inReview = f.state === "review", alert = f.state === "needs-you" || (inReview && Boolean(f.attention)); // attention in review: the merge check failed
+    const merging = this.merging[f.slug];
+    const inReview = f.state === "review", alert = f.state === "needs-you" || (inReview && Boolean(f.attention) && !merging); // attention in review: the merge check failed
     const sub = [f.lane, f.phase, f.builder].filter(Boolean).join(" · ");
     const bl = PRE.includes(f.state) ? blockers(this.board, f) : { hard: [], soft: null };
     const chain = bl.hard.length ? `⛓ after ${bl.hard.join(", ")}` : bl.soft ? `⛓ after ${bl.soft} (in review: can build on it)` : null;
@@ -250,7 +275,8 @@ export default class FoundryBoard extends View {
         .child(h_flex().gap(6).min_w(0)
           .when(Boolean(f.epic) && !this.groupByEpic, (el) => el.child(div().flex_none().text_size(11.5).text_color(epicColor(t, f.epic)).child(f.epic)))
           .child(div().flex_1().min_w(0).text_size(11.5).text_color(t.muted).truncate().child(sub || f.slug)))
-        .when(inReview, (el) => el.child(div().text_size(11.5).text_color(t.idle).child("ready for your review →")))
+        .when(inReview && Boolean(merging), (el) => el.child(div().text_size(11.5).text_color(t.working).truncate().child(`⟳ merging · ${merging ? mergeLine(merging) : ""}`)))
+        .when(inReview && !merging, (el) => el.child(div().text_size(11.5).text_color(alert ? t.blocked : t.idle).child(alert ? "merge check failed: open it →" : "ready for your review →")))
         .when(Boolean(chain), (el) => el.child(div().text_size(11.5).text_color(bl.hard.length ? t.dim : t.idle).child(chain)))
         .when(Boolean(held), (el) => el.child(div().text_size(11.5).text_color(t.blocked).truncate().child(`⏸ ${held}`)))
         .when(tasks.length > 0, (el) => el.child(h_flex().gap(6).items_center()
@@ -402,9 +428,12 @@ export default class FoundryBoard extends View {
         .when(DELETABLE.includes(f.state) && !f.worktree && !this.editing, (e) => e.child(this.btn(t, "delete",
           this.confirmDelete === f.slug ? "Confirm: delete" : "Delete", (_e, ecx) => this.remove(ecx, f))))
         .when(Boolean(f.worktree), (e) => e.child(this.btn(t, "review", "Review", () => this.act("Review", `${s}/review`, [f.slug]), f.state === "review")))
-        .when(f.state === "review", (e) => e.child(this.btn(t, "merge", this.confirmMerge === f.slug ? "Confirm: merge" : "Merge", (_e, ecx) => {
+        .when(f.state === "review" && Boolean(this.merging[f.slug]), (e) => e
+          .child(div().px(12).py(5).rounded(6).border_1().border_color(t.border).text_size(12.5).text_color(t.working).child(`⟳ Merging · ${this.merging[f.slug] ? mergeLine(this.merging[f.slug]) : ""}`))
+          .when(Boolean(this.merging[f.slug]?.terminal), (e2) => e2.child(this.btn(t, "merge-log", "Log", () => run("agent.focus", { terminal: this.merging[f.slug].terminal })))))
+        .when(f.state === "review" && !this.merging[f.slug], (e) => e.child(this.btn(t, "merge", this.confirmMerge === f.slug ? "Confirm: merge" : "Merge", (_e, ecx) => {
           if (this.confirmMerge !== f.slug) { this.confirmMerge = f.slug; this.msg = "click Merge again to confirm"; ecx.notify(); return; }
-          this.confirmMerge = null; this.act("Merge", `${s}/merge`, [f.slug]); ecx.notify();
+          this.confirmMerge = null; this.merge(f); ecx.notify();
         })))
         .when(!["done", "dropped"].includes(f.state), (e) => {
           const next = { yes: "no", no: "", "": "yes" }[f.auto_merge ?? ""];
@@ -432,9 +461,32 @@ export default class FoundryBoard extends View {
         .child(tab("activity", "Activity")));
   }
 
+  // Merge runs in its own "merge · <slug>" tab (installs and runs every check, often minutes); the card follows its steps.
+  merge(f) { this.showEvidence = false; this.act("Merge", `${this.scripts}/merge`, [f.slug, "--tab"]); }
+
+  // The merge check failed: what failed, then Send to builder (fix round, back through review), Retry, Details.
+  mergeFailedPanel(f, t) {
+    const fails = mergeFailures(this.evidence);
+    const file = `${this.dir}/features/${f.slug}/runs/merge-verify/evidence.md`;
+    return v_flex().gap(8).p(12).rounded(8).border_1().border_color(t.blocked)
+      .child(div().text_size(13.5).font_semibold().text_color(t.blocked).child("⚠ The merge check failed: nothing was merged"))
+      .child(div().text_size(12.5).text_color(t.muted).child("The checks failed on this feature merged into the base branch. Code broken by the merge → Send to builder (it merges the base in, fixes it, and the feature comes back through review). A setup or flaky failure → Retry."))
+      .children(fails.map((x) => v_flex().gap(2)
+        .child(div().text_size(12.5).font_semibold().text_color(t.foreground).child(`✗ ${x.name}`))
+        .children(x.lines.map((l) => div().text_size(11.5).font_family(settings().font_family).text_color(t.muted).truncate().child(l)))))
+      .child(h_flex().gap(8).pt(4)
+        .child(this.btn(t, "mergefix", "Send to builder", () => this.act("Send to builder", `${this.scripts}/board`, ["report", `mergefix ${f.slug} ${file}`, "--from", "human"]), true))
+        .child(this.btn(t, "merge-retry", "Retry", () => this.merge(f)))
+        .child(this.btn(t, "merge-details", this.showEvidence ? "Hide details" : "Details", (_e, ecx) => { this.showEvidence = !this.showEvidence; ecx.notify(); })))
+      .when(this.showEvidence, (e) => e.child(TextView.markdown(`evidence-${f.slug}`, this.evidence || "_No evidence file._").w_full().text_size(12.5).text_color(t.foreground)));
+  }
+
   overviewTab(f, t) {
     return div().flex_1().min_h(0).relative().child(v_flex().id("overview").absolute().inset_0().overflow_y_scroll().p(18).gap(14)
-      .when(f.state === "review", (e) => e.child(div().text_size(13).text_color(t.idle).child("Ready for your review: Review opens the annotator (comment on lines, Send review → the builder fixes it); Merge when happy.")))
+      .when(f.state === "review" && Boolean(this.merging[f.slug]), (e) => e.child(div().text_size(13).text_color(t.working)
+        .child(`⟳ Merging: checks run on ${f.slug} merged into the base branch first · ${mergeLine(this.merging[f.slug])}. Log shows the output.`)))
+      .when(f.state === "review" && !this.merging[f.slug] && Boolean(f.attention?.startsWith(MERGE_FAILED)), (e) => e.child(this.mergeFailedPanel(f, t)))
+      .when(f.state === "review" && !this.merging[f.slug] && !f.attention?.startsWith(MERGE_FAILED), (e) => e.child(div().text_size(13).text_color(t.idle).child("Ready for your review: Review opens the annotator (comment on lines, Send review → the builder fixes it); Merge when happy.")))
       .child(this.summary
         ? TextView.markdown(`sum-${this.page}`, this.summary).w_full().text_size(13.5).text_color(t.foreground)
         : div().text_size(13.5).text_color(t.muted).child("The summary appears here when the feature is ready for review.")));

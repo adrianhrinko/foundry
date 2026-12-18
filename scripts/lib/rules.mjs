@@ -28,6 +28,7 @@ export function parseReport(line) {
   if ((m = s.match(/^agent (\S+) (\S+)/))) return { kind: 'agent', agent: m[1], status: m[2] };
   if ((m = s.match(/^conflict (\S+)/))) return { kind: 'conflict', slug: m[1] };
   if ((m = s.match(/^mergefail (\S+)(?: (\S+))?/))) return { kind: 'mergefail', slug: m[1], file: m[2] || null };
+  if ((m = s.match(/^mergefix (\S+) (\S+)/))) return { kind: 'mergefix', slug: m[1], file: m[2] };
   if ((m = s.match(/^learned ([^\s:]+)/))) return { kind: 'learned', slug: m[1] };
   if ((m = s.match(/^ready (\S+)$/))) return { kind: 'ready', slug: m[1] }; // from the board: reconcile now
   if ((m = s.match(/^(planned|researched|plan-reviewed) ([^\s:]+)/))) return { kind: m[1], slug: m[2] }; // meant for the lead; nothing to route
@@ -41,6 +42,7 @@ export const REPORT_FORMATS = [
   'qa <slug>: pass|fail …',
   'blocked|disputed|resolved|escalated <slug> [<task>]: <why, one line>',
   'feedback <slug> <file>',
+  'mergefix <slug> <evidence>',
   'merged|closed <slug>',
   'checked <slug> <task> pass|fail <log>',
   'conflict <slug>',
@@ -219,6 +221,13 @@ export function applyEvent(b, ev, ctx) {
       fl.architect = null;
       actions.push({ do: 'stop', agent: architectOf(f) });
       needsYou(f, `${ev.task || 'verify'}: ${ev.why}`, actions);
+      break;
+    case 'mergefix': // you sent a failed merge check to the builder (board "Send to builder"): fix round, then review + verify again
+      if (f.state !== 'review') return [{ do: 'log', text: `${f.slug}: mergefix ignored, it is ${f.state}` }];
+      f.state = 'building'; f.phase = 'fixing'; f.round = 0; fl.builder = 'fix'; f.attention = null;
+      f.verify_since = ctx.head(f.slug);
+      note(f, 'human', `merge check failure sent to ${f.builder} (${ev.file})`);
+      actions.push({ do: 'job', agent: f.builder, role: 'builder', kind: 'fix', slug: f.slug, args: ['--inputs', ev.file, '--note', `the merge check failed: the checks fail on the base branch merged with this branch. Merge the base branch into your branch first, then make every failing check in the evidence pass`, '--report', `done ${f.slug} fix <sha>`] });
       break;
     case 'feedback': // your review, sent from the annotator (the builder saves it and reports it)
       f.lessons = true;

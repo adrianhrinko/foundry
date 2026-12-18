@@ -90,7 +90,11 @@ merges the base in (never rebases) and it goes through verify again.
 **Review and merge (yours).** The board's **Review** opens herdr-annotator on the branch; **Send review** goes to the
 builder, which saves it, fixes and answers each comment. **Merge** (`scripts/merge`) does a local `--no-ff` merge in
 your main checkout; with `[merge] verify` it first makes the merge in a throwaway worktree, runs all checks there, and
-moves the base branch only if they pass. On merge: worktree, branch and space removed, port slot freed, learn job
+moves the base branch only if they pass. It runs in its own "merge · <slug>" tab (`merge --tab`), one at a time per
+feature (lock), and writes its current step to `~/.foundry/<project>/merge-<slug>.json`, which the card and page show
+(the dispatcher drops the file if the merge was killed). If the check fails, nothing is merged; the page lists what
+failed and offers **Send to builder** (`mergefix` report: a fix round with the evidence, the builder merges the base in
+first, then review + verify again), **Retry** and **Details**. On merge: worktree, branch and space removed, port slot freed, learn job
 queued if the feature needed fixes or decisions. `/fy:undo` reverts with a new commit.
 
 ## The dispatcher

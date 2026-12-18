@@ -111,6 +111,15 @@ test('[merge] verify: checks run on the merged result first; a failure leaves th
     const ev = fs.readFileSync(path.join(env.FOUNDRY_HOME, 'm', 'features', 'mvbad', 'runs', 'merge-verify', 'evidence.md'), 'utf8');
     assert.match(ev, /# Merge check · mvbad into main[\s\S]*result: fail/);
     assert.ok(!g(['worktree', 'list']).includes('foundry-merge-mvbad'),'throwaway worktree removed');
+    assert.ok(!fs.existsSync(path.join(env.FOUNDRY_HOME, 'm', 'merge-mvbad.json')), 'progress file removed');
+    // A merge of it already running (lock held by a live pid): a second one refuses instead of removing its worktree.
+    const lockDir = path.join(env.FOUNDRY_HOME, 'locks', 'merge-m-mvbad');
+    fs.mkdirSync(lockDir, { recursive: true });
+    fs.writeFileSync(path.join(lockDir, 'owner.json'), JSON.stringify({ pid: process.pid }));
+    const busy = sh(`${S}/merge`, ['mvbad']);
+    fs.rmSync(lockDir, { recursive: true });
+    assert.equal(busy.code, 1);
+    assert.match(busy.err, /a merge of mvbad is already running/);
   } finally { fs.rmSync(toml); }
 });
 

@@ -280,5 +280,12 @@ runMain(() => {
   fs.watchFile(inboxFile(project), { interval: 1000 }, readInbox);
   followEvents();
   setInterval(() => handle(null, 'tick'), 30_000);
+  // A merge killed outright (no chance to clean up) leaves merge-<slug>.json, and the board would show it running forever.
+  setInterval(() => {
+    for (const n of fs.readdirSync(projectDir(project)).filter((x) => /^merge-.+\.json$/.test(x))) {
+      const file = path.join(projectDir(project), n);
+      try { process.kill(JSON.parse(fs.readFileSync(file, 'utf8')).pid, 0); } catch (e) { if (e.code !== 'EPERM') fs.rmSync(file, { force: true }); }
+    }
+  }, 30_000);
   setInterval(restartIfUpdated, 5_000);
 });

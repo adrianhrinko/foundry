@@ -1,27 +1,34 @@
 #!/usr/bin/env node
 // Merge a reviewed feature into the base branch, in your main checkout. You run this (board Merge or
 // /fy:merge); agents never merge.
-//   merge <slug> [--auto]     --auto: run by the dispatcher under your [merge] policy (noted in the commit)
+//   merge <slug> [--auto] [--tab]
+//     --auto: run by the dispatcher under your [merge] policy (noted in the commit)
+//     --tab:  run it in a visible "merge · <slug>" tab in the project's Herdr space and return at once (board, /fy:merge)
 // Refuses (changing nothing) when: the feature isn't in review, a feature it comes after isn't merged yet, its worktree has uncommitted changes, your main
-// checkout isn't on the base branch, or your uncommitted changes there would be overwritten.
+// checkout isn't on the base branch, a merge of it is already running, or your uncommitted changes there would be overwritten.
 // On conflicts: aborts the merge and sends the feature back to its builder to merge the base in (exit 2).
 // [merge] verify = true: the merge is made first in a throwaway worktree at the base branch (worktree_setup runs there),
 // every [checks] command runs on that result, and only if all pass does the base branch move to it (fast-forward).
-// A failure changes nothing: the feature stays in review, flagged, with the evidence in runs/merge-verify/ (exit 4).
+// While it runs, ~/.foundry/<project>/merge-<slug>.json {pid, terminal, steps, step, since, step_since} shows where it is (the board's card).
+// A failure changes nothing: the feature stays in review, flagged, with the evidence in runs/merge-verify/ (exit 4);
+// you then Retry, or send it to the builder (board report "mergefix <slug> <evidence>").
 // Success: a --no-ff merge commit whose message is the review summary; optional push (push_after_merge = true).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { fail, git, mainRepo, loadConfig, runMain, worktreesHome } from './lib/common.mjs';
-import { readBoard, feature, featureDir } from './lib/store.mjs';
+import { readBoard, feature, featureDir, projectDir } from './lib/store.mjs';
 import { runChecks } from './lib/verify.mjs';
+import { tryLock, unlock, holder } from './lib/lock.mjs';
+import { herdr, herdrSpaces, projectSpace } from './lib/agents.mjs';
 
 const S = import.meta.dirname;
 const report = (line) => execFileSync(path.join(S, 'board'), ['report', line, '--from', process.argv.includes('--auto') ? 'dispatcher' : 'human'], { stdio: 'ignore' });
+const dim = (t) => `\x1b[2m${t}\x1b[0m`;
 
 runMain(async () => {
-  const slug = process.argv[2] || fail('usage: merge <slug> [--auto]');
+  const slug = process.argv[2] || fail('usage: merge <slug> [--auto] [--tab]');
   const auto = process.argv.includes('--auto');
   const repo = mainRepo();
   const project = path.basename(repo);
@@ -36,10 +43,42 @@ runMain(async () => {
   let current = '';
   try { current = git(['symbolic-ref', '--short', 'HEAD'], repo); } catch {}
   if (current !== cfg.base_branch) fail(`your main checkout is on "${current || 'a detached HEAD'}", not ${cfg.base_branch}: switch to ${cfg.base_branch} first`);
+  // One merge per feature at a time: a second run would remove the first one's check worktree mid-check.
+  const lock = `merge-${project}-${slug}`;
+  if (holder(lock)) fail(`a merge of ${slug} is already running (pid ${holder(lock).pid}); wait for it to finish`);
+
+  if (process.argv.includes('--tab')) {
+    const argv = ['node', path.join(S, 'merge'), slug, ...(auto ? ['--auto'] : [])];
+    const spaces = herdrSpaces();
+    const space = spaces.length ? projectSpace(repo, spaces) : null;
+    if (!space) return console.log(`No Herdr space found. Run it yourself:\n  ${argv.map((a) => JSON.stringify(a)).join(' ')}`);
+    const r = herdr(['do', 'tab.new', '--space', space.id, '--name', `merge · ${slug}`, '--folder', repo, '--argv', JSON.stringify(argv)]);
+    if (!r?.terminal) fail('could not open the merge tab');
+    try { execFileSync('hc', ['label', r.terminal, `foundry.project=${project}`, 'foundry.role=merge'], { stdio: 'ignore' }); } catch {}
+    return console.log(`merging ${slug} in its tab`);
+  }
+  if (!tryLock(lock, { project, what: `merge ${slug}` })) fail(`a merge of ${slug} is already running (pid ${holder(lock)?.pid}); wait for it to finish`);
+
+  // Progress for the board: which step runs now. Removed when the merge ends (the dispatcher drops it if we were killed).
+  const progressFile = path.join(projectDir(project), `merge-${slug}.json`);
+  const steps = cfg.merge.verify ? ['merge', 'setup', ...Object.keys(cfg.checks)] : ['merge'];
+  const since = new Date().toISOString();
+  const step = (name) => {
+    const tmp = `${progressFile}.${process.pid}.tmp`; // written whole, then renamed: readers never see half a file
+    fs.writeFileSync(tmp, JSON.stringify({ slug, pid: process.pid, terminal: process.env.HC_TERMINAL_ID || null, steps, step: name, since, step_since: new Date().toISOString() }));
+    fs.renameSync(tmp, progressFile);
+    console.log(dim(`▸ ${name} (${steps.indexOf(name) + 1}/${steps.length})`));
+  };
+  const cleanups = [() => unlock(lock), () => fs.rmSync(progressFile, { force: true })];
+  const cleanup = () => { for (const c of cleanups.splice(0).reverse()) { try { c(); } catch {} } };
+  // Tab closed (SIGHUP) or stopped: still remove the check worktree, the progress file and the lock.
+  for (const sig of ['SIGTERM', 'SIGHUP', 'SIGINT']) process.on(sig, () => { cleanup(); process.exit(130); });
+  console.log(dim(`foundry · ${project} · merge ${slug} into ${cfg.base_branch}${cfg.merge.verify ? ' (checks run on the merged result first)' : ''}`));
 
   const summary = execFileSync(path.join(S, 'summary'), [slug, '--write'], { encoding: 'utf8' });
   const msg = path.join(os.tmpdir(), `foundry-merge-${slug}-${process.pid}.txt`);
   fs.writeFileSync(msg, `${f.title} (foundry: ${slug})\n\n${summary}${auto ? '\n\nAuto-merged by foundry under the [merge] policy in .foundry.toml.' : ''}`);
+  cleanups.push(() => fs.rmSync(msg, { force: true }));
   // The merge itself, in cwd: null when it went through, else the exit code (conflicts are sent back to the builder).
   const mergeIn = (cwd) => {
     const r = spawnSync('git', ['merge', '--no-ff', '-F', msg, f.branch], { cwd, encoding: 'utf8' });
@@ -55,35 +94,45 @@ runMain(async () => {
     return 3;
   };
 
-  const code = cfg.merge.verify ? await verifiedMerge() : mergeIn(repo);
-  fs.rmSync(msg, { force: true });
-  if (code) { process.exitCode = code; return; }
-
   // [merge] verify: merge and check in a throwaway worktree; the base branch moves only when every check passes.
   async function verifiedMerge() {
     const wt2 = path.join(worktreesHome(), project, `foundry-merge-${slug}`);
     const drop = () => { spawnSync('git', ['worktree', 'remove', '--force', wt2], { cwd: repo }); fs.rmSync(wt2, { recursive: true, force: true }); };
     drop();
+    cleanups.push(drop);
     git(['worktree', 'add', '--detach', wt2, cfg.base_branch], repo);
-    try {
-      const c = mergeIn(wt2);
-      if (c) return c;
-      for (const step of cfg.worktree_setup) {
-        const s = spawnSync(step, { cwd: wt2, shell: true, encoding: 'utf8', env: { ...process.env, ROOT: repo } });
-        if (s.status !== 0) { console.log(`not merged: worktree_setup failed in the merge check worktree: ${step}`); return 3; }
-      }
-      const runs = path.join(featureDir(project, slug), 'runs', 'merge-verify');
-      const evidence = path.join(runs, 'evidence.md');
-      const v = await runChecks({ cfg, project, dir: wt2, evidence, logDir: runs, title: `Merge check · ${slug} into ${cfg.base_branch}`, what: `merge ${slug}` });
-      if (!v.pass) {
-        report(`mergefail ${slug} ${evidence}`);
-        console.log(`not merged: the merged result fails its checks: ${v.line}. ${cfg.base_branch} is unchanged; ${slug} stays in review.`);
-        return 4;
-      }
-      const ff = spawnSync('git', ['merge', '--ff-only', git(['rev-parse', 'HEAD'], wt2)], { cwd: repo, encoding: 'utf8' });
-      if (ff.status !== 0) { console.log(`not merged: ${(ff.stderr || ff.stdout).trim().split('\n').slice(0, 6).join(' / ')}`); return 3; }
-      return null;
-    } finally { drop(); }
+    const c = mergeIn(wt2);
+    if (c) return c;
+    step('setup');
+    for (const s of cfg.worktree_setup) {
+      console.log(dim(`  $ ${s}`));
+      const r = spawnSync(s, { cwd: wt2, shell: true, stdio: 'inherit', env: { ...process.env, ROOT: repo } });
+      if (r.status !== 0) { console.log(`not merged: worktree_setup failed in the merge check worktree: ${s}`); return 3; }
+    }
+    const runs = path.join(featureDir(project, slug), 'runs', 'merge-verify');
+    const evidence = path.join(runs, 'evidence.md');
+    const v = await runChecks({ cfg, project, dir: wt2, evidence, logDir: runs, title: `Merge check · ${slug} into ${cfg.base_branch}`, what: `merge ${slug}`,
+      onCheck: ({ name, code, secs }) => (code === undefined ? step(name) : console.log(`  ${code === 0 ? '✓' : '✗'} ${name} (${secs}s)`)) });
+    if (!v.pass) {
+      report(`mergefail ${slug} ${evidence}`);
+      console.log(`not merged: the merged result fails its checks: ${v.line}. ${cfg.base_branch} is unchanged; ${slug} stays in review.`);
+      return 4;
+    }
+    const ff = spawnSync('git', ['merge', '--ff-only', git(['rev-parse', 'HEAD'], wt2)], { cwd: repo, encoding: 'utf8' });
+    if (ff.status !== 0) { console.log(`not merged: ${(ff.stderr || ff.stdout).trim().split('\n').slice(0, 6).join(' / ')}`); return 3; }
+    return null;
+  }
+
+  let code;
+  try { step('merge'); code = cfg.merge.verify ? await verifiedMerge() : mergeIn(repo); } finally { cleanup(); }
+  if (code) {
+    process.exitCode = code;
+    if (process.stdin.isTTY) { // its own tab: keep the output on screen until you've read it
+      console.log(dim('\nPress Enter to close this tab.'));
+      await new Promise((r) => process.stdin.once('data', r));
+      process.exit(code);
+    }
+    return;
   }
 
   const sha = git(['rev-parse', '--short', 'HEAD'], repo);
