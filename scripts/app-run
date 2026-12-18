@@ -12,7 +12,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fail, mainRepo, loadConfig, runMain, appTarget, hostIp, expandEnv, slotEnv, slotPort } from './lib/common.mjs';
 import { projectDir, readBoard, slotOf } from './lib/store.mjs';
-import { tryLock, unlock, holder } from './lib/lock.mjs';
+import { tryLock, unlock, holder, setLastUser } from './lib/lock.mjs';
 import { alive, descendants, listening, procTable, stopAll } from './lib/procs.mjs';
 
 const dim = (t) => `\x1b[2m${t}\x1b[0m`;
@@ -29,8 +29,9 @@ runMain(async () => {
   const lock = cfg.lock.name || `app-${project}`;
   if (!tryLock(lock, { project, what: `app ${slug}` })) {
     const h = holder(lock);
-    fail(`lock "${lock}" is held by ${h?.project} (${h?.what}); stop that first`);
+    fail(`lock "${lock}" is held by ${h?.hold || h?.project} (${h?.what}); ${h?.hold ? 'a builder is using the stack: try again when its task check is done' : 'stop that first'}`);
   }
+  setLastUser(lock, `${project}/${slug}`); // the app changes the stack: the next feature that takes it resets it ([lock] reset)
   const state = path.join(projectDir(project), 'app.json');
   fs.writeFileSync(state, JSON.stringify({ slug, target: app.name, label: app.label, cwd, terminal: process.env.HC_TERMINAL_ID || null, pid: process.pid, lock, since: new Date().toISOString() }));
   const done = () => { unlock(lock); try { if (JSON.parse(fs.readFileSync(state, 'utf8')).pid === process.pid) fs.rmSync(state); } catch {} };

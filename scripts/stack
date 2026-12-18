@@ -1,0 +1,65 @@
+#!/usr/bin/env node
+// A builder's hold on the shared stack behind [lock] name, so another feature can't reset or reuse it between its
+// commands. The hold belongs to the feature (not a process): its own task checks and `locked` commands pass through.
+//   stack take <task> [--wait <minutes>]   take (or refresh) the hold; waits up to 8 min (default) while another
+//                                          feature, a check or your app holds it, then exits 2: run it again
+//   stack release [<task>]                 end the hold (only that task's, when given)
+//   stack status                           who holds it
+// Released by that task's check when it finishes, by `stack release`, when the builder's terminal is gone, or after
+// [lock] idle_minutes untouched (each `take` and each locked command touches it).
+// [lock] reset runs in the worktree when the stack passes to this feature from another one or from the app.
+// builder-/researcher-/architect-<slug> get their own feature; anyone else names one with --feature.
+import path from 'node:path';
+import { fail, mainRepo, loadBoard, loadConfig, runMain, slotEnv } from './lib/common.mjs';
+import { waitLock, release, holder, resetOnHandover } from './lib/lock.mjs';
+
+runMain(async () => {
+  const args = process.argv.slice(2);
+  const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args.splice(i, 2)[1] : null; };
+  const named = opt('--feature');
+  const wait = Number(opt('--wait') ?? 8);
+  const [cmd, task] = args;
+  const usage = 'usage: stack take <task> [--wait <minutes>] | stack release [<task>] | stack status   [--feature <slug>]';
+  const repo = mainRepo();
+  const project = path.basename(repo);
+  const cfg = loadConfig(repo);
+  const name = cfg.lock.name;
+  if (!name) { console.log('no shared stack: [lock] isn\'t set in .foundry.toml, nothing to hold'); return; }
+
+  if (cmd === 'status') {
+    const h = holder(name);
+    console.log(h ? `"${name}" held by ${h.hold || h.project} (${h.what || '?'}) since ${h.since}` : `"${name}" is free`);
+    return;
+  }
+  const own = (process.env.FOUNDRY_AGENT || '').match(/^(?:builder|researcher|architect)-(.+)$/)?.[1];
+  if (own && named && named !== own) fail(`${process.env.FOUNDRY_AGENT} may only hold the stack for its own feature`);
+  const slug = own || named || fail(`which feature? ${usage}`);
+  const f = loadBoard(project).features[slug] || fail(`no feature ${slug}`);
+  const key = `${project}/${slug}`;
+
+  if (cmd === 'release') {
+    console.log(release(name, key, task || null) ? `released "${name}"` : `${slug} doesn't hold "${name}"${task ? ` for ${task}` : ''}`);
+    return;
+  }
+  if (cmd !== 'take' || !task) fail(usage);
+  if (!(wait >= 0)) fail('--wait must be minutes (0 or more)');
+  const info = { hold: key, task, idle_ms: cfg.lock.idle_minutes * 60 * 1000, project, what: `${process.env.FOUNDRY_AGENT || slug} ${task}` };
+  const ok = await waitLock(name, info, {
+    hold: true, timeoutMs: wait * 60 * 1000,
+    onWait: (h) => console.log(`waiting: "${name}" is held by ${h?.hold || h?.project || '?'} (${h?.what ?? '?'})`),
+  });
+  if (!ok) {
+    const h = holder(name);
+    console.log(`busy: "${name}" is still held by ${h?.hold || h?.project || '?'} (${h?.what ?? '?'}). Run \`stack take ${task}\` again; don't use the stack meanwhile.`);
+    process.exitCode = 2;
+    return;
+  }
+  const r = f.worktree ? resetOnHandover(cfg, key, f.worktree, { ...process.env, ...slotEnv(cfg, f.slot) }) : null;
+  if (r?.code) {
+    release(name, key);
+    console.log(`${r.out}\nreset failed (exit ${r.code}): ${cfg.lock.reset}. Hold released. Fix it if it's yours, else report blocked with this output.`);
+    process.exitCode = 1;
+    return;
+  }
+  console.log(`holding "${name}" for ${slug} ${task}${r ? ` (stack reset from this worktree: ${cfg.lock.reset})` : ''}. Its check releases it; \`stack release\` if you stop earlier.`);
+});

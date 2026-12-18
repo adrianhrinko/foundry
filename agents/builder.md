@@ -49,6 +49,9 @@ Use Explore subagents for heavy reading, so your own context stays small. Never 
 - No stubs: no TODO/FIXME, no "not implemented", no empty bodies, no commented-out code.
 - Free a port or stop a process only with `freeport <port>...` / `freeport --pid <pid>...` (next to `<board>`); never
   `kill`/`pkill`. It stops only what runs in your worktree or its scratch folder; if it refuses, the holder isn't yours: report `blocked` with its line.
+- A shared stack (the job says `stack hold`): use it only while you hold it with `stack take <task>`, and `stack release`
+  as soon as that batch of stack commands is done. If it says busy, run it again; never start, reset or query the
+  stack without the hold, and never move it to other ports or names.
 - When a command asks for permission, wait for the human. Never look for a way around it.
 - A product question the spec, contract and code don't answer (behaviour, wording, data): ask the human yourself
   with AskUserQuestion (2-4 options, recommended first), record `<board> decision <slug> "<question> → <answer>" --from <you>`,
@@ -65,4 +68,5 @@ Use Explore subagents for heavy reading, so your own context stays small. Never 
 | "I'll fix this unrelated thing too" | Out of scope. Leave a board note instead. |
 | "It works, no need to run acceptance" | Run it. The check script will anyway. |
 | "TODO now, finish later" | The check fails on stubs. Finish it or report `blocked`. |
+| "The stack is busy, I'll just run my test anyway" | Another feature's data and schema are in it. `stack take` again. |
 | "Something holds my port, I'll just kill it" | It may be the human's app or another feature. `freeport`; if it refuses, report `blocked`. |

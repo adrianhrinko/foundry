@@ -7,7 +7,7 @@
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fail, mainRepo, loadConfig, loadBoard, runMain } from './lib/common.mjs';
-import { waitLock, unlock } from './lib/lock.mjs';
+import { waitLock, unlock, resetOnHandover } from './lib/lock.mjs';
 
 runMain(async () => {
   const cmd = process.argv.slice(2).join(' ') || fail('usage: locked "<command>"');
@@ -18,12 +18,19 @@ runMain(async () => {
   const odd = known.has(cmd) ? [] : cmd.split('&&').map((x) => x.trim()).filter((x) => !known.has(x));
   if (odd.length) fail(`locked runs only task acceptance commands; not one: ${odd.join(' · ')} (run it directly)`);
   const name = cfg.lock.acceptance.some((frag) => cmd.includes(frag)) ? cfg.lock.name : null;
+  // A builder holding the stack (`stack take`) passes through its own hold.
+  const slug = (process.env.FOUNDRY_AGENT || '').match(/^(?:builder|researcher|architect)-(.+)$/)?.[1];
+  const project = path.basename(repo);
+  const key = slug ? `${project}/${slug}` : null;
   if (name) {
-    const ok = await waitLock(name, { project: path.basename(repo), what: `${process.env.FOUNDRY_AGENT || 'locked'}: ${cmd.slice(0, 60)}` }, {
+    const ok = await waitLock(name, { project, what: `${process.env.FOUNDRY_AGENT || 'locked'}: ${cmd.slice(0, 60)}`, ...(key && { hold: key }) }, {
       timeoutMs: (cfg.check_timeout_minutes || 30) * 60 * 1000,
-      onWait: (h) => process.stderr.write(`locked: waiting for lock "${name}" held by ${h?.project ?? '?'} (${h?.what ?? '?'})\n`),
+      onWait: (h) => process.stderr.write(`locked: waiting for lock "${name}" held by ${h?.hold || h?.project || '?'} (${h?.what ?? '?'})\n`),
     });
     if (!ok) fail(`lock "${name}" stayed busy`);
+    const r = key ? resetOnHandover(cfg, key, process.cwd()) : null;
+    if (r) process.stderr.write(`${r.out}\nlocked: stack reset (it was another feature's): ${cfg.lock.reset} → exit ${r.code}\n`);
+    if (r?.code) { unlock(name); fail('[lock] reset failed'); }
   }
   const r = spawnSync(cmd, { shell: true, stdio: 'inherit' });
   if (name) unlock(name);

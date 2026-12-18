@@ -75,6 +75,9 @@ export function loadConfig(repo) {
 //             ways to run the app (simulator, device, browser…); a target inherits what it doesn't set from [app];
 //             the first one is the default. None: [app] itself is the only way.
 //   [lock]    name = "…"  checks = ["test"]   machine-wide lock shared by the app and these checks
+//             acceptance = ["fragment"]   task acceptance commands containing one run under it too
+//             reset = ""   run in the new user's checkout when the stack passes to another feature (or from the app)
+//             idle_minutes = 15   a builder's hold (`stack take`) drops after this long untouched
 //             acceptance = ["emulators:exec"]  task acceptance commands containing any of these take it too (check)
 //             (not needed for ports moved per feature with [ports])
 //   [merge]   auto = "never"|"quick"|"always"  max_lines, review_paths, push   (see lib/policy.mjs)
@@ -143,6 +146,9 @@ export function normalizeConfig(raw) {
   cfg.lock = { name: null, checks: [], acceptance: [], ...(raw.lock || {}) };
   if (!(Array.isArray(cfg.lock.acceptance) && cfg.lock.acceptance.every((x) => typeof x === 'string' && x.trim()))) fail('.foundry.toml: [lock] acceptance must be a list of command fragments');
   if ((cfg.lock.checks.length || cfg.lock.acceptance.length) && !cfg.lock.name) cfg.lock.name = 'default';
+  cfg.lock = { reset: '', idle_minutes: 15, ...cfg.lock };
+  if (typeof cfg.lock.reset !== 'string') fail('.foundry.toml: [lock] reset must be a command string');
+  if (!(typeof cfg.lock.idle_minutes === 'number' && cfg.lock.idle_minutes > 0)) fail('.foundry.toml: [lock] idle_minutes must be a positive number');
   // [merge]: which features may merge without your review (see lib/policy.mjs). Default: none.
   cfg.merge = { auto: 'never', max_lines: 150, push: Boolean(raw.push_after_merge), verify: false,
     review_paths: ['**/auth/**', '**/*.rules', '**/.github/**', '**/migrations/**', '**/.env*'], ...(raw.merge || {}) };

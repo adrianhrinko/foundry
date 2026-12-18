@@ -133,7 +133,11 @@ worktree or your main checkout; `prepare` runs first. Two ways to keep parallel 
 - **`[ports]` slots** (preferred): each feature in progress gets a slot; everything run for it gets `FOUNDRY_SLOT` and
   each port shifted by `slot × stride`. The main checkout is slot 0.
 - **`[lock]`**: a machine-wide lock (`~/.foundry/locks/`) held by the running app and by the checks and acceptance
-  commands listed; they wait instead of clashing, across projects too.
+  commands listed; they wait instead of clashing, across projects too. A builder that needs a stateful stack (a local
+  DB) holds it while it uses it with `scripts/stack take <task>` and `stack release`: the hold belongs to the feature,
+  its own checks pass through it, and that task's check also ends it (as do the builder's terminal closing and
+  `[lock] idle_minutes`).
+  `[lock] reset` runs when the stack passes to another feature, so nobody builds on another branch's schema or data.
 
 `/fy:deploy` (only with `[deploy]`) deploys a base-branch commit you pick, in a visible tab. Crew agents never deploy.
 

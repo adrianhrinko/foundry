@@ -15,7 +15,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fail, git, mainRepo, loadBoard, loadConfig, foundryHome, runMain, slotEnv } from './lib/common.mjs';
 import { baseOf } from './lib/store.mjs';
-import { waitLock, unlock } from './lib/lock.mjs';
+import { waitLock, unlock, release, resetOnHandover } from './lib/lock.mjs';
 
 const STUB = /\b(TODO|FIXME|XXX)\b|not implemented|NotImplementedError|unimplemented!\(|todo!\(/i;
 
@@ -38,12 +38,17 @@ runMain(async () => {
   // isn't interleaved with another check, a builder's `locked` command or your app.
   const locked = (c.acceptance || []).some((cmd) => cfg.lock.acceptance.some((frag) => cmd.includes(frag)));
   let waited = '', lockFail = false;
+  // The builder's own hold (`stack take`) on the stack lets this check through; the check ends that task's hold.
+  const key = `${project}/${slug}`;
   if (locked) {
-    lockFail = !(await waitLock(cfg.lock.name, { project, what: `check ${slug} ${id}` }, {
+    lockFail = !(await waitLock(cfg.lock.name, { project, what: `check ${slug} ${id}`, hold: key }, {
       timeoutMs: (cfg.check_timeout_minutes || 30) * 60 * 1000,
-      onWait: (h) => { waited = `waited for lock "${cfg.lock.name}" held by ${h?.project ?? '?'} (${h?.what ?? '?'})\n`; },
+      onWait: (h) => { waited = `waited for lock "${cfg.lock.name}" held by ${h?.hold || h?.project || '?'} (${h?.what ?? '?'})\n`; },
     }));
     if (lockFail) { section('acceptance → lock timeout', waited); fails.push(`lock "${cfg.lock.name}" stayed busy`); }
+    const r = lockFail ? null : resetOnHandover(cfg, key, wt, { ...process.env, ...slotEnv(cfg, f.slot) });
+    if (r) section(`stack reset (it was another feature's): ${cfg.lock.reset} → exit ${r.code}`, r.out);
+    if (r?.code) { lockFail = true; fails.push(`[lock] reset failed`); }
   }
   for (const cmd of lockFail ? [] : c.acceptance || []) {
     const r = spawnSync(cmd, { cwd: wt, shell: true, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, ...slotEnv(cfg, f.slot) } });
@@ -52,7 +57,8 @@ runMain(async () => {
     section(`acceptance: ${cmd} → exit ${r.status}`, out);
     if (r.status !== 0) fails.push(`acceptance "${cmd}"`);
   }
-  if (locked && !lockFail) unlock(cfg.lock.name);
+  if (locked) unlock(cfg.lock.name);
+  if (cfg.lock.name) release(cfg.lock.name, key, id);
   if (!(c.acceptance || []).length) warns.push('no acceptance commands');
 
   const OWN = ['--', '.', ':(exclude)docs/foundry'];

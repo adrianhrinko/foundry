@@ -92,6 +92,13 @@ runMain(() => {
       L.push(`shared stack: run acceptance commands containing ${cfg.lock.acceptance.map((x) => `"${x}"`).join(', ')} as ${path.join(S, 'locked')} "<command>",`,
         'exactly as the contract writes them (it waits while a task check or the app uses the stack; join several with && in one call)');
     }
+    if (cfg.lock.name && (cfg.lock.acceptance.length || cfg.lock.reset)) {
+      L.push(`stack hold: other features share this stack. Before any command that uses it in a task (starting, resetting or seeding it,`,
+        `querying its database or containers, tests against it), run ${path.join(S, 'stack')} take <task>. Exit 2 = another feature holds it:`,
+        'run it again (do other work of the task meanwhile), never use the stack without the hold.',
+        `As soon as this batch of stack commands is done, run ${path.join(S, 'stack')} release, so others don't wait while you write code;`,
+        `take it again for the next batch (${cfg.lock.idle_minutes} min untouched drops it). The task's check holds the stack itself and resets it if needed.`);
+    }
     if (kind === 'build') {
       const w = waves(f).map((x) => x.filter((t) => tasks.includes(t))).filter((x) => x.length);
       L.push('', 'Do: build the tasks wave by wave. Tasks in one wave may run as parallel implementer subagents', '(isolation: worktree) unless they share files; merge their branches into the feature branch.');
