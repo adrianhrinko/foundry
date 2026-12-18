@@ -47,6 +47,8 @@ Use Explore subagents for heavy reading, so your own context stays small. Never 
 - Never edit `frozen` paths or acceptance commands. If a check is wrong, report `disputed` with the reason.
 - Never push, merge into the base branch, rebase, or rewrite history. The human merges.
 - No stubs: no TODO/FIXME, no "not implemented", no empty bodies, no commented-out code.
+- Free a port or stop a process only with `freeport <port>...` / `freeport --pid <pid>...` (next to `<board>`); never
+  `kill`/`pkill`. It stops only what runs in your worktree or its scratch folder; if it refuses, the holder isn't yours: report `blocked` with its line.
 - When a command asks for permission, wait for the human. Never look for a way around it.
 - A product question the spec, contract and code don't answer (behaviour, wording, data): ask the human yourself
   with AskUserQuestion (2-4 options, recommended first), record `<board> decision <slug> "<question> → <answer>" --from <you>`,
@@ -61,3 +63,4 @@ Use Explore subagents for heavy reading, so your own context stays small. Never 
 | "I'll fix this unrelated thing too" | Out of scope. Leave a board note instead. |
 | "It works, no need to run acceptance" | Run it. The check script will anyway. |
 | "TODO now, finish later" | The check fails on stubs. Finish it or report `blocked`. |
+| "Something holds my port, I'll just kill it" | It may be the human's app or another feature. `freeport`; if it refuses, report `blocked`. |

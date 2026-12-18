@@ -1,0 +1,64 @@
+#!/usr/bin/env node
+// Free ports / stop processes, but only ones a crew agent started itself, so it never stops your app or another
+// feature's stack. Crew agents may run foundry scripts without asking; kill/pkill still ask.
+//   freeport <port>... [--feature <slug>]         stops whatever listens on these ports
+//   freeport --pid <pid>... [--feature <slug>]    stops these processes
+// A process is the agent's own when it runs inside its feature's area: the feature's worktree (and that worktree's
+// Claude scratch folder) or ~/.foundry/<project>/features/<slug>/. builder-, researcher- and architect-<slug> get
+// their own feature; anyone else (e.g. the lead) names one with --feature. Anything else is refused and left running: exit 1.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fail, mainRepo, loadBoard, foundryHome, worktreesHome, runMain } from './lib/common.mjs';
+import { listening, cwdOf, descendants, stopAll } from './lib/procs.mjs';
+
+const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+const inside = (p, dir) => p === dir || p.startsWith(dir + path.sep);
+const enc = (p) => p.replace(/[^a-zA-Z0-9]/g, '-'); // how Claude names a folder's scratch dir
+
+runMain(async () => {
+  const args = process.argv.slice(2);
+  const usage = 'usage: freeport <port>... | --pid <pid>...  [--feature <slug>]';
+  const fi = args.indexOf('--feature');
+  const named = fi >= 0 ? args.splice(fi, 2)[1] : null;
+  const byPid = args[0] === '--pid' ? !!args.shift() : false;
+  const nums = args.map(Number);
+  if (!nums.length || nums.some((n) => !Number.isInteger(n) || n <= 0)) fail(usage);
+
+  const own = (process.env.FOUNDRY_AGENT || '').match(/^(?:builder|researcher|architect)-(.+)$/)?.[1];
+  if (own && named && named !== own) fail(`${process.env.FOUNDRY_AGENT} may only stop its own feature's processes`);
+  const slug = own || named || fail(`which feature? ${usage}`);
+  const repo = real(mainRepo());
+  const project = path.basename(repo);
+  const f = loadBoard(project).features[slug] || fail(`no feature ${slug}`);
+
+  const wt = f.worktree || path.join(worktreesHome(), project, `foundry-${slug}`);
+  const dirs = [...new Set([wt, real(wt), path.join(foundryHome(), project, 'features', slug)].map(real))];
+  const scratch = new Set([enc(wt), enc(real(wt))]);
+  const mine = (cwd) => !!cwd && (dirs.some((d) => inside(cwd, d))
+    || cwd.split(path.sep).some((seg, i, a) => scratch.has(seg) && /^claude-/.test(a[i - 1] || '')));
+  const whose = (cwd) => {
+    if (!cwd) return 'unknown folder';
+    if (inside(cwd, repo)) return `${cwd} (main checkout: your app / try tab)`;
+    const other = path.relative(real(path.join(worktreesHome(), project)), cwd).match(/^foundry-([^/]+)/)?.[1];
+    return other ? `${cwd} (feature ${other})` : cwd;
+  };
+
+  const targets = byPid ? nums.map((pid) => ({ pid, what: `pid ${pid}` }))
+    : listening(nums).map((l) => ({ pid: l.pid, what: `${l.port} (${l.cmd} ${l.pid})` }));
+  if (!byPid) for (const p of nums) if (!targets.some((t) => t.what.startsWith(`${p} `))) console.log(`${p} free`);
+  const refused = [], stop = [];
+  for (const t of targets) {
+    const cwd = cwdOf(t.pid);
+    if (byPid && !cwd) { console.log(`${t.what} not running`); continue; }
+    if (mine(cwd)) stop.push(t);
+    else refused.push(`${t.what} held by ${whose(cwd)}: not yours, left running`);
+  }
+  if (stop.length) {
+    await stopAll(stop.flatMap((t) => [t.pid, ...descendants(t.pid)]));
+    for (const t of stop) console.log(`stopped ${t.what}`);
+  }
+  if (refused.length) {
+    console.error(refused.join('\n') + '\nReport it blocked with this line (or use [ports] / scripts/locked); never kill it.');
+    process.exitCode = 1;
+  }
+});

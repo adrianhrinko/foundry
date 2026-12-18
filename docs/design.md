@@ -150,8 +150,13 @@ worktree or your main checkout; `prepare` runs first. Two ways to keep parallel 
 
 Crew agents run in auto mode with `settings/crew.json` rendered per project: allow foundry scripts, routine git, reads
 of the repo and edits in worktrees and `~/.foundry`; **ask** for anything outside the repo, irreversible git (push,
-reset --hard, rebase, branch delete, …), `gh api`/releases, network tools, deploys, kill, `.env*`/credentials, CI
-workflows and security rules. Ask rules override auto mode and show the agent as *blocked*. The settings go only to
+reset --hard, rebase, branch delete, …), `gh api`/releases, remote shells/copies (ssh, scp, rsync), deploys, kill,
+`rm -r` of the home folder, keychain secrets, `.env*`/credentials, CI workflows and security rules. Ask rules override
+auto mode and show the agent as *blocked*. Everyday commands (curl to local emulators and probe servers, `rm -rf` of
+scratch dirs, `chmod +x`, reading provisioning profiles) are left to the auto-mode classifier, not asked: they were
+~80% of crew prompts and none was an irreversible or outside-the-repo action. `kill`/`pkill`/`killall` still ask:
+ agents free ports with `scripts/freeport`, which stops only processes running in their own feature's worktree,
+ its scratch folder or research folder, and refuses your app's and other features'. The settings go only to
 crew agents; nothing is installed globally. Allow rules (not `--add-dir`) give shared agents the worktrees, since
 `--add-dir` asks for folder trust each session.
 

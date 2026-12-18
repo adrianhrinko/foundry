@@ -162,6 +162,8 @@ The crew is per feature and started on demand, so features plan, build and revie
 Agents ask you before anything outside the repo, irreversible, or security-related, and ask you themselves, in their
 own tab, when a decision is yours: the researcher when a test needs a key, account or paid call, the architect about architecture and open trade-offs while planning or unblocking,
 a builder about product behaviour the spec doesn't settle. Herdr shows them *blocked*; the board says who is asking.
+Agents free busy ports with `scripts/freeport`, which stops only what runs in their own feature's worktree or
+research folder and refuses your app's and other features' processes (`kill` still asks you).
 Your answers are recorded as decisions and show up in the review summary.
 
 ## Files

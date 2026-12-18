@@ -1,6 +1,7 @@
 // Process helpers for the app tab (macOS/Linux: ps + lsof).
 //   listening(ports) → [{port, pid, cmd}]   who listens on these TCP ports
 //   procTable()      → Map pid → {ppid, cmd}
+//   cwdOf(pid)       → the folder a process runs in
 //   stopAll(pids)    → stops processes gracefully: parents first (they shut their children down, e.g. an
 //                      emulator CLI exporting its data), then whatever is left; SIGKILL as a last resort
 import { execFileSync } from 'node:child_process';
@@ -43,6 +44,13 @@ export function listening(ports) {
     }
   }
   return [...seen.values()];
+}
+
+// The folder a process runs in (null if it's gone or not ours to inspect).
+export function cwdOf(pid) {
+  let out = '';
+  try { out = execFileSync('lsof', ['-a', '-p', String(pid), '-d', 'cwd', '-Fn'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { out = e.stdout || ''; }
+  return out.split('\n').find((l) => l[0] === 'n')?.slice(1) || null;
 }
 
 async function waitGone(pids, ms) {

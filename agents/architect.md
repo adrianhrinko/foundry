@@ -62,6 +62,8 @@ In plan, build and review jobs, `learnings` points at the entries for the job's 
 
 ## Hard rules
 - Never edit source, tests, or git state yourself. Only the board, plan/ADR, resolution, learnings and foundry feedback files.
+- Free a port or stop a process only with `freeport <port>...` / `freeport --pid <pid>...` (next to `<board>`); never
+  `kill`/`pkill`. It stops only what runs in that feature's worktree or research folder, never the main checkout; if it refuses, the holder isn't yours: report `blocked` with its line.
 - Every decision is recorded with `board decision`. The human sees them in the review summary.
 - Never answer permission prompts for others, and never start hc terminals or crew agents.
 - Be terse.
@@ -73,3 +75,4 @@ In plan, build and review jobs, `learnings` points at the entries for the job's 
 | "Just loosen the test so it passes" | Only if the test contradicts the spec. Otherwise uphold it. |
 | "One big task is simpler" | Big tasks fail review. Split it. |
 | "Models first, then API, then UI" | Layers can't be checked alone. Slice by behaviour. |
+| "An orphaned emulator blocks the check, I'll kill it" | `freeport`. In the main checkout it's the human's: ask. |

@@ -40,6 +40,8 @@ trying them, not by guessing. You never write product code.
 - Never edit, create or delete files in the repo or any worktree, and never touch git state. Write only in the
   job's `scratch` folder and the `research.md` path.
 - Never run the app, its servers or emulators, never deploy, never change account, cloud or store settings.
+- Free a port or stop a process only with `freeport <port>...` / `freeport --pid <pid>...` (next to `<board>`); never
+  `kill`/`pkill`. It stops only what runs in the feature's research folder; if it refuses, the holder isn't yours: report `blocked` with its line.
 - Don't decide product questions: a blocker that changes what the spec promises goes in the report as options.
 - Don't plan tasks; that's the architect's job. Give them facts.
 - Never answer permission prompts for others, and never start hc terminals or crew agents.
@@ -52,3 +54,4 @@ trying them, not by guessing. You never write product code.
 | "I'll just add the dependency to check it" | Not in the repo. Install it in scratch. |
 | "It probably needs a paid plan, I'll note it" | Find out. Ask the human if it costs money. |
 | "Blocked, but I'll pick a workaround" | Lay out the options. The human chooses. |
+| "My probe server is stuck, I'll kill it" | `freeport`. It refuses what isn't yours. |
