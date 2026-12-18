@@ -3,7 +3,8 @@
 // /fy:merge); agents never merge.
 //   merge <slug> [--auto] [--tab]
 //     --auto: run by the dispatcher under your [merge] policy (noted in the commit)
-//     --tab:  run it in a visible "merge · <slug>" tab in the project's Herdr space and return at once (board, /fy:merge)
+//     --tab:  run it in a visible "merge · <slug>" tab in the project's Herdr space and return at once (board, /fy:merge);
+//             the tab closes itself when the merge succeeds and stays open on a failure
 // Refuses (changing nothing) when: the feature isn't in review, a feature it comes after isn't merged yet, its worktree has uncommitted changes, your main
 // checkout isn't on the base branch, a merge of it is already running, or your uncommitted changes there would be overwritten.
 // On conflicts: aborts the merge and sends the feature back to its builder to merge the base in (exit 2).
@@ -48,7 +49,7 @@ runMain(async () => {
   if (holder(lock)) fail(`a merge of ${slug} is already running (pid ${holder(lock).pid}); wait for it to finish`);
 
   if (process.argv.includes('--tab')) {
-    const argv = ['node', path.join(S, 'merge'), slug, ...(auto ? ['--auto'] : [])];
+    const argv = ['node', path.join(S, 'merge'), slug, '--in-tab', ...(auto ? ['--auto'] : [])];
     const spaces = herdrSpaces();
     const space = spaces.length ? projectSpace(repo, spaces) : null;
     if (!space) return console.log(`No Herdr space found. Run it yourself:\n  ${argv.map((a) => JSON.stringify(a)).join(' ')}`);
@@ -144,4 +145,10 @@ runMain(async () => {
   report(`merged ${slug}`);
   if (auto) execFileSync(path.join(S, 'board'), ['note', slug, `auto-merged into ${cfg.base_branch} (${sha})`, '--from', 'dispatcher'], { stdio: 'ignore' });
   console.log(`merged ${slug} into ${cfg.base_branch} (${sha})${pushed}. Its space and worktree close in a moment.`);
+  // Its own tab (--tab): nothing left to read on success, so close it (a failure keeps it open, above).
+  const me = process.env.HC_TERMINAL_ID;
+  if (process.argv.includes('--in-tab') && me) {
+    const tab = herdrSpaces().flatMap((s) => s.tabs || []).find((t) => t.terminals?.some((x) => x.terminal === me));
+    if (tab) herdr(['do', 'tab.close', '--id', tab.id, '--confirmed', 'true']);
+  }
 });
