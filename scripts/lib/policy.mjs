@@ -17,11 +17,17 @@ export function globToRegExp(glob) {
 // f: board feature · policy: cfg.merge · diff: { lines, files: [paths] } or null when unknown.
 // Returns { auto: boolean, why: string } (why: the first reason it needs you, or what made it eligible).
 export function mergeDecision(f, policy, diff) {
+  // Autopilot until "merged" (policy.autopilot): anything approved and green merges, except review_paths.
   const wanted = f.auto_merge === 'yes' ? true : f.auto_merge === 'no' ? false
-    : policy.auto === 'always' || (policy.auto === 'quick' && f.lane === 'quick');
+    : policy.autopilot || policy.auto === 'always' || (policy.auto === 'quick' && f.lane === 'quick');
   if (!wanted) return { auto: false, why: 'your review (merge policy)' };
   if (f.review?.status !== 'pass') return { auto: false, why: 'the agent review did not approve' };
   if (f.qa?.status !== 'pass') return { auto: false, why: 'checks did not pass' };
+  if (policy.autopilot) {
+    if (!diff) return { auto: false, why: 'diff size unknown' };
+    const hit = diff.files.find((p) => (policy.review_paths || []).map(globToRegExp).some((re) => re.test(p)));
+    return hit ? { auto: false, why: `it touches ${hit}` } : { auto: true, why: `autopilot: ${diff.lines} lines, approved, checks green` };
+  }
   if ((f.decisions || []).length) return { auto: false, why: 'agents made decisions you should see' };
   if (f.disputed || Object.values(f.tasks || {}).some((t) => t.escalations)) return { auto: false, why: 'it had a dispute or escalation' };
   const rounds = (f.round || 0) + Object.values(f.tasks || {}).reduce((n, t) => n + (t.round || 0), 0);

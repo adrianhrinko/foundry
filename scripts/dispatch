@@ -51,10 +51,11 @@ function ctx() {
   try { cfg = loadConfig(repo); } catch (e) { log(`.foundry.toml: ${e.message} (keeping the last good settings)`, '✗'); }
   return {
     autoStart: cfg.run.auto_start,
+    autopilot: cfg.autopilot.on,
     maxRounds: cfg.max_fix_rounds ?? 2,
     maxParallel: Number(cfg.builders || 2),
     stallMinutes: cfg.dispatch.stall_minutes,
-    mergePolicy: cfg.merge,
+    mergePolicy: cfg.autopilot.on && cfg.autopilot.until === 'merged' ? { ...cfg.merge, autopilot: true } : cfg.merge,
     diffStat: (slug) => {
       const b = readBoard(project), f = b.features[slug];
       try {
@@ -70,6 +71,7 @@ function ctx() {
   };
 }
 
+const PROJECT_TAB = ['plan', 'plan-review', 'research', 'learn']; // jobs before the build: a tab in the project's space
 let running = 0; // checks, verify and other scripts in flight: a restart waits for them
 function run(cmd, args) {
   running++;
@@ -133,7 +135,7 @@ async function perform(a) {
       const c = crew()[a.agent];
       const sent = c?.terminal && alive(c.terminal)
         ? await run(path.join(S, 'crew'), ['job', a.agent, file])
-        : await run(path.join(S, 'space'), ['open', a.slug, '--agent', a.agent, '--job', file, ...(a.kind === 'learn' ? ['--project'] : [])]);
+        : await run(path.join(S, 'space'), ['open', a.slug, '--agent', a.agent, '--job', file, ...(PROJECT_TAB.includes(a.kind) ? ['--project'] : [])]);
       if (sent.code) return log(`${a.agent} didn't get ${a.kind} ${a.slug}: ${sent.out}`, '✗');
       return log(`${a.agent} ← ${a.kind} ${a.slug}`, '→');
     }
@@ -150,8 +152,9 @@ async function perform(a) {
     case 'restart': {
       const last = readBoard(project).lastjob?.[a.agent];
       if (!last) return log(`${a.agent}: no job to resend`, '✗');
-      const learn = readBoard(project).features[a.slug]?.learn === 'running' && a.agent.startsWith('architect-');
-      const r = await run(path.join(S, 'space'), ['open', a.slug, '--agent', a.agent, '--job', last.file, ...(learn ? ['--project'] : [])]);
+      const f = readBoard(project).features[a.slug];
+      const learn = f?.learn === 'running' && a.agent.startsWith('architect-');
+      const r = await run(path.join(S, 'space'), ['open', a.slug, '--agent', a.agent, '--job', last.file, ...(learn || ['planning', 'researching'].includes(f?.state) ? ['--project'] : [])]);
       return log(r.code ? `${a.agent}: restart failed: ${r.out}` : `${a.agent} restarted with ${path.basename(last.file)}`, r.code ? '✗' : '→');
     }
     case 'start': {
@@ -195,6 +198,14 @@ async function perform(a) {
       return handle(`qa ${a.slug}: ${r.code ? 'fail' : 'pass'}`, 'verify');
     }
     case 'stop': return run(path.join(S, 'space'), ['stop', a.agent]);
+    case 'approve': { // autopilot: the critic passed the plan, which stands in for your "y"
+      const p = await run(path.join(S, 'board'), ['plan', a.slug]);
+      if (p.code) return handle(`blocked ${a.slug}: autopilot could not approve the plan: ${p.out.split('\n').at(-1)}`, 'dispatcher');
+      withBoard(project, (b) => { const f = b.features[a.slug]; if (f?.prep === 'approve') Object.assign(f, { state: 'ready', prep: null, ready_since: new Date().toISOString() }); });
+      await run(path.join(S, 'space'), ['stop', `architect-${a.slug}`]);
+      log(`${a.slug}: plan approved by autopilot (critic passed); Ready`, '✓');
+      return handle(null, 'autopilot'); // start it now
+    }
     case 'cleanup': {
       const sp = await run(path.join(S, 'space'), ['close', a.slug]);
       log(sp.out.split('\n').at(-1));

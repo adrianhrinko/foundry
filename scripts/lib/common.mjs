@@ -89,6 +89,11 @@ export function loadConfig(repo) {
 //   [ports]   stride = 100  NAME = base port, e.g. FIRESTORE_PORT = 8080   optional: each feature in progress gets a slot
 //             (1, 2, …; the main checkout is 0) and worktree_setup, checks, verify, its crew and try get env
 //             FOUNDRY_SLOT plus NAME = base + slot × stride, so parallel features don't fight over ports
+//   [autopilot] on = false   true: an approved spec goes on by itself: research when the architect asks for it,
+//             plan, plan critic (stands in for your approval), Ready, start. Agents take their recommended option
+//             instead of asking you and record it as a decision. Real stops still come to you.
+//             until = "review" (default: you review and merge) | "merged" (merges when review and checks pass,
+//             only [merge] review_paths still wait for you)
 //   [notify]  desktop = false   true: a desktop notification when you're needed (macOS, or notify-send on Linux)
 //             command = ""      run with the text in env FOUNDRY_MESSAGE (and FOUNDRY_PROJECT), e.g. a push to your phone
 export function normalizeConfig(raw) {
@@ -160,6 +165,10 @@ export function normalizeConfig(raw) {
   // [plan]: critic = a reviewer pass on the plan before you approve it. Opt-in.
   cfg.plan = { critic: 'off', ...(raw.plan || {}) };
   if (!['off', 'full', 'all'].includes(cfg.plan.critic)) fail('.foundry.toml: [plan] critic must be "off", "full" or "all"');
+  // [autopilot]: off by default; approved specs go on to Ready and start by themselves (lib/rules.mjs).
+  cfg.autopilot = { on: false, until: 'review', ...(raw.autopilot || {}) };
+  if (typeof cfg.autopilot.on !== 'boolean') fail('.foundry.toml: [autopilot] on must be true or false');
+  if (!['review', 'merged'].includes(cfg.autopilot.until)) fail('.foundry.toml: [autopilot] until must be "review" or "merged"');
   return cfg;
 }
 

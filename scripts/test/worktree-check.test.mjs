@@ -210,3 +210,22 @@ test('spec and plan are committed to the branch and ignored by check', () => {
   assert.match(r.out, /check docs\/T1: PASS$|PASS → /, r.out);
   assert.doesNotMatch(r.out, /stub|outside scope/);
 });
+
+test('job --inbox: autopilot prep jobs report to the dispatcher and take the recommended option instead of asking', () => {
+  sh(`${S}/board`, ['feature', 'add', 'ap', '--title', 'Ap', '--lane', 'standard']);
+  const plain = sh(`${S}/job`, ['architect', 'plan', 'ap', '--reply-to', 'lead-1', '--dry']).out;
+  assert.doesNotMatch(plain, /autopilot/, 'the lead\'s own plan job: unchanged');
+  sh(`${S}/board`, ['feature', 'set', 'ap', 'state=specced']);
+  const file = path.join(env.FOUNDRY_HOME, 'app', 'board.json');
+  const b = JSON.parse(fs.readFileSync(file, 'utf8')); b.features.ap.autopilot = true; fs.writeFileSync(file, JSON.stringify(b));
+  const r = sh(`${S}/job`, ['architect', 'plan', 'ap', '--inbox', '--dry']);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /^autopilot: on\. Don't ask the human/m);
+  assert.match(r.out, /board report --from architect-ap "planned ap:/);
+  assert.match(r.out, /board report --from architect-ap "needs-research ap:/);
+  assert.doesNotMatch(r.out, /hc send/);
+  fs.writeFileSync(path.join(env.FOUNDRY_HOME, 'app', 'features', 'ap', 'research.md'), '# go\n');
+  assert.doesNotMatch(sh(`${S}/job`, ['architect', 'plan', 'ap', '--inbox', '--dry']).out, /needs-research/, 'research only once');
+  assert.match(sh(`${S}/job`, ['researcher', 'research', 'ap', '--inbox', '--dry']).out, /skip it and list it in research\.md/);
+  assert.doesNotMatch(sh(`${S}/job`, ['reviewer', 'plan-review', 'ap', '--inbox', '--dry']).out, /autopilot/, 'the critic never asks anyway');
+});

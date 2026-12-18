@@ -134,7 +134,10 @@ export default class FoundryBoard extends View {
     this.crew = parse(await readTextFile(`${this.dir}/crew.json`), {});
     this.app = parse(await readTextFile(`${this.dir}/app.json`), null);
     const toml = (await readTextFile(`${this.repo}/.foundry.toml`)) ?? "";
-    this.autoStart = !/^\s*auto_start\s*=\s*false/m.test(toml);
+    // Autopilot ([autopilot] on = true): approved specs plan, start and build by themselves; Ready ones start too.
+    const ap = toml.match(/^\s*\[autopilot\][^\n]*\n((?:(?!\s*\[)[^\n]*\n?)*)/m);
+    this.autopilot = Boolean(ap && /^\s*on\s*=\s*true\b/m.test(ap[1]));
+    this.autoStart = !/^\s*auto_start\s*=\s*false/m.test(toml) || this.autopilot;
     // Try main and Deploy show only when the project configures [app] / [deploy].
     this.hasApp = /^\s*\[app[\].]/m.test(toml) || /^\s*run_app\s*=/m.test(toml);
     this.hasDeploy = /^\s*\[deploy[\].]/m.test(toml);
@@ -679,6 +682,8 @@ export default class FoundryBoard extends View {
             .text_color(this.view === id ? t.foreground : t.muted).hover((h) => h.bg(t.hover))
             .on_click((_e, ecx) => { this.view = id; ecx.notify(); }).child(label))))
         .child(div().flex_1())
+        .child(this.btn(t, "autopilot", this.autopilot ? "Autopilot: on" : "Autopilot: off",
+          () => this.act(this.autopilot ? "Autopilot off" : "Autopilot on", `${this.scripts}/config`, ["set", "autopilot.on", this.autopilot ? "false" : "true"]), this.autopilot))
         .when(this.view === "board" && all.some((x) => x.epic), (el) => el.child(this.btn(t, "group", this.groupByEpic ? "Group: epic" : "Group: none",
           (_e, ecx) => { this.groupByEpic = !this.groupByEpic; ecx.notify(); })))
         .when(this.view === "graph", (el) => el.child(this.btn(t, "show-done", this.showDone ? "Done: shown" : "Done: hidden",

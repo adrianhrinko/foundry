@@ -391,3 +391,82 @@ test('a feature in review whose merge check failed shows the dispatcher blocked,
   assert.equal(b.features.a.state, 'review');
   assert.equal(attentionState(b), 'blocked');
 });
+
+// Autopilot: a specced feature goes on without the lead.
+const prepBoard = (...slugs) => {
+  const b = newBoard('demo', '/repo');
+  slugs.forEach((slug, i) => { const f = newFeature(slug, slug, 'standard', 'specced'); f.created = `2026-12-18T10:0${i}:00Z`; b.features[slug] = f; });
+  return b;
+};
+const prepJobs = (actions) => actions.filter((a) => ['job', 'approve', 'stop'].includes(a.do)).map((a) => (a.do === 'job' ? `${a.agent}:${a.kind}${a.args.includes('--revise') ? ':revise' : ''}` : `${a.do}:${a.agent || a.slug}`));
+const auto = (o = {}) => ctx({ autopilot: true, ...o });
+
+test('autopilot off: specced features wait for the lead; their prep reports stay the lead\'s', () => {
+  const b = prepBoard('a');
+  assert.deepEqual(reconcile(b, ctx()), []);
+  assert.deepEqual(prepJobs(ev(b, 'planned a: 3 tasks, 2 waves')), []);
+  assert.equal(b.features.a.state, 'specced');
+});
+
+test('autopilot: plan → critic passes → approve; oldest first, at most maxParallel preparing', () => {
+  const b = prepBoard('a', 'b', 'c');
+  assert.deepEqual(prepJobs(reconcile(b, auto())), ['architect-a:plan', 'architect-b:plan']);
+  assert.equal(b.features.a.state, 'planning');
+  assert.deepEqual(prepJobs(reconcile(b, auto())), [], 'c waits for a free prep slot');
+  assert.ok(reconcile(b, auto()).every((a) => a.do !== 'job'));
+  assert.deepEqual(prepJobs(ev(b, 'planned a: 3 tasks, 2 waves', auto())), ['reviewer-a:plan-review']);
+  assert.deepEqual(prepJobs(ev(b, 'plan-reviewed a: 0 blockers, 1 should, 0 nits → /p.md', auto())), ['stop:reviewer-a', 'approve:a']);
+  assert.equal(b.features.a.prep, 'approve');
+  b.features.a.state = 'ready'; b.features.a.prep = null; // what the approve action does
+  assert.deepEqual(prepJobs(reconcile(b, auto())), ['architect-c:plan'], 'a free slot: c starts preparing');
+});
+
+test('autopilot: critic findings → one revision → second critic; still findings → needs you', () => {
+  const b = prepBoard('a');
+  reconcile(b, auto()); ev(b, 'planned a: 3 tasks', auto());
+  assert.deepEqual(prepJobs(ev(b, 'plan-reviewed a: 2 blockers, 0 should → /p.md', auto())), ['stop:reviewer-a', 'architect-a:plan:revise']);
+  assert.deepEqual(prepJobs(ev(b, 'planned a: 3 tasks', auto())), ['reviewer-a:plan-review']);
+  const out = ev(b, 'plan-reviewed a: 1 blockers → /p.md', auto());
+  assert.deepEqual(prepJobs(out), ['stop:reviewer-a', 'stop:architect-a']);
+  assert.equal(b.features.a.state, 'needs-you');
+  assert.match(b.features.a.attention, /1 required finding left after one revision/);
+  assert.ok(out.some((a) => a.do === 'notify'));
+});
+
+test('autopilot: the architect asks for research → researcher → go: planned again; blocked → needs you', () => {
+  const b = prepBoard('a', 'z');
+  b.features.z.on_hold = 'later';
+  reconcile(b, auto());
+  assert.deepEqual(prepJobs(ev(b, 'needs-research a: the share-sheet API is untried', auto())), ['stop:architect-a', 'researcher-a:research']);
+  assert.equal(b.features.a.state, 'researching');
+  assert.deepEqual(prepJobs(ev(b, 'researched a: caveats → /r.md', auto())), ['stop:researcher-a']);
+  assert.equal(b.features.a.state, 'specced');
+  assert.deepEqual(prepJobs(reconcile(b, auto())), ['architect-a:plan'], 'planned again on the research; z stays on hold');
+  assert.equal(b.features.a.critics, 0);
+  ev(b, 'needs-research a: again', auto());
+  assert.equal(b.features.a.state, 'needs-you', 'research runs once');
+  const c = prepBoard('c'); reconcile(c, auto()); ev(c, 'needs-research c: x', auto());
+  ev(c, 'researched c: blocked → /r.md', auto());
+  assert.equal(c.features.c.state, 'needs-you');
+});
+
+test('autopilot: a crashed prep agent is restarted; one the dispatcher stopped is not', () => {
+  const b = prepBoard('a');
+  reconcile(b, auto());
+  assert.equal(ev(b, 'agent architect-a exited', auto())[0].do, 'restart');
+  ev(b, 'planned a: 1 task', auto()); ev(b, 'plan-reviewed a: 0 blockers', auto());
+  assert.ok(!ev(b, 'agent reviewer-a exited', auto()).some((a) => a.do === 'restart'));
+  assert.ok(!ev(b, 'agent architect-a exited', auto()).some((a) => a.do === 'restart'), 'stopped after approval');
+});
+
+test('autopilot starts Ready features even with auto_start off', () => {
+  const b = board(['r', ['T1']]);
+  b.features.r.state = 'ready';
+  assert.deepEqual(kinds(reconcile(b, ctx({ autoStart: false, autopilot: true }))), ['builder-r:build:r']);
+});
+
+test('autopilot report grammar', () => {
+  assert.deepEqual(parseReport('needs-research a: untried API'), { kind: 'needs-research', slug: 'a', why: 'untried API' });
+  assert.deepEqual(parseReport('researched a: caveats → /r.md'), { kind: 'researched', slug: 'a', verdict: 'caveats' });
+  assert.deepEqual(parseReport('plan-reviewed a: 3 blockers, 1 should → /p'), { kind: 'plan-reviewed', slug: 'a', blockers: 3 });
+});

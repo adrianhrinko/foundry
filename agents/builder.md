@@ -53,6 +53,8 @@ Use Explore subagents for heavy reading, so your own context stays small. Never 
 - A product question the spec, contract and code don't answer (behaviour, wording, data): ask the human yourself
   with AskUserQuestion (2-4 options, recommended first), record `<board> decision <slug> "<question> → <answer>" --from <you>`,
   and carry on. Technical choices are yours: don't ask about them.
+- A job that says `autopilot: on` overrides every "ask the human" here: take your recommended option and record it
+  as the job says. Permission prompts still wait for the human.
 - Be terse. No narration of what you're about to do.
 
 ## Red flags: stop if you think…

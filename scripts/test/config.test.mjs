@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
 
+import { normalizeConfig } from '../lib/common.mjs';
 const S = path.join(import.meta.dirname, '..');
 const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'foundry-config-'));
 execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: repo });
@@ -34,4 +35,11 @@ test('[plan] critic is off by default and only takes off, full or all', () => {
   const bad = run('set', 'plan.critic', 'sometimes');
   assert.notEqual(bad.status, 0);
   assert.match(bad.stderr, /\[plan\] critic/);
+});
+
+test('[autopilot] is off by default, until review; validates its values', () => {
+  assert.deepEqual(normalizeConfig({}).autopilot, { on: false, until: 'review' });
+  assert.equal(normalizeConfig({ autopilot: { on: true, until: 'merged' } }).autopilot.until, 'merged');
+  assert.throws(() => normalizeConfig({ autopilot: { on: 'yes' } }), /autopilot\] on/);
+  assert.throws(() => normalizeConfig({ autopilot: { until: 'ready' } }), /autopilot\] until/);
 });

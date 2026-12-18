@@ -42,3 +42,12 @@ test('guardrails: any one of them sends it to you, with the reason', () => {
   assert.match(mergeDecision(ready(), p, null).why, /unknown/);
   assert.throws(() => normalizeConfig({ merge: { auto: 'sometimes' } }), /\[merge\] auto/);
 });
+
+test('autopilot until merged: approved + green merges whatever its size or decisions; review_paths still wait', () => {
+  const p = policy({ autopilot: true });
+  const big = { lines: 900, files: ['src/a.ts'] };
+  assert.equal(mergeDecision(ready({ lane: 'full', decisions: [{ text: 'x' }], round: 2 }), p, big).auto, true);
+  assert.match(mergeDecision(ready(), p, { lines: 5, files: ['firestore.rules'] }).why, /touches firestore.rules/);
+  assert.equal(mergeDecision(ready({ review: { status: 'changes' } }), p, big).auto, false);
+  assert.equal(mergeDecision(ready({ auto_merge: 'no' }), p, big).auto, false, 'per-feature no still wins');
+});

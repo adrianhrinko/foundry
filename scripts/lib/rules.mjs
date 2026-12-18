@@ -1,12 +1,16 @@
 // Dispatcher rules. Pure: they mutate the board passed in and return actions; the dispatcher executes them.
 //   applyEvent(b, ev, ctx) → actions     one report or internal event
 //   reconcile(b, ctx)      → actions     level-triggered: start whatever the board says is due
-// ctx: { maxRounds, maxParallel, autoStart, now (ms, default Date.now()), head(slug) → sha, mergePolicy (cfg.merge), diffStat(slug) → {lines, files} | null }
+// ctx: { maxRounds, maxParallel, autoStart, autopilot, now (ms, default Date.now()), head(slug) → sha, mergePolicy (cfg.merge), diffStat(slug) → {lines, files} | null }
 // The crew is per feature and started on demand: builder-<slug>, reviewer-<slug>, architect-<slug> (a job sent to an
 // agent that isn't running starts it, with the job as its first message).
 // Actions: {do:'start', slug, agent} (worktree + own Herdr space + builder with its build job) · {do:'job', agent, role, kind, slug, args}
 //          {do:'check', slug, task} · {do:'verify', slug} · {do:'summary', slug} · {do:'automerge', slug} · {do:'restart', agent, slug}
 //          {do:'cleanup', slug, agent} · {do:'stop', agent} · {do:'notify', text} · {do:'log', text}
+//          {do:'approve', slug} (autopilot: write the plan, mark it Ready)
+// Autopilot ([autopilot] on): specced features are prepared without the lead; f.prep says where they are:
+//   plan → (needs-research → research → back to specced) → planned → critic → approve, or critic → revise → critic → approve.
+//   Reports for prep come to the inbox only for features the dispatcher picked (f.prep set); others go to the lead.
 import { mergeDecision } from './policy.mjs';
 import { overlapsInProgress, overlapText, blockers, blockerText, freeSlot } from './store.mjs';
 
@@ -31,7 +35,10 @@ export function parseReport(line) {
   if ((m = s.match(/^mergefix (\S+) (\S+)/))) return { kind: 'mergefix', slug: m[1], file: m[2] };
   if ((m = s.match(/^learned ([^\s:]+)/))) return { kind: 'learned', slug: m[1] };
   if ((m = s.match(/^ready (\S+)$/))) return { kind: 'ready', slug: m[1] }; // from the board: reconcile now
-  if ((m = s.match(/^(planned|researched|plan-reviewed) ([^\s:]+)/))) return { kind: m[1], slug: m[2] }; // meant for the lead; nothing to route
+  if ((m = s.match(/^needs-research ([^\s:]+):?\s*(.*)$/))) return { kind: 'needs-research', slug: m[1], why: m[2] };
+  if ((m = s.match(/^researched ([^\s:]+): (go|caveats|blocked)\b/))) return { kind: 'researched', slug: m[1], verdict: m[2] };
+  if ((m = s.match(/^plan-reviewed ([^\s:]+): (\d+) blockers?/))) return { kind: 'plan-reviewed', slug: m[1], blockers: Number(m[2]) };
+  if ((m = s.match(/^(planned|researched|plan-reviewed) ([^\s:]+)/))) return { kind: m[1], slug: m[2] }; // the lead's, unless autopilot prepares it
   return null;
 }
 
@@ -47,7 +54,10 @@ export const REPORT_FORMATS = [
   'checked <slug> <task> pass|fail <log>',
   'conflict <slug>',
   'learned <slug>: …',
-  'planned|researched|plan-reviewed <slug>: …',
+  'planned <slug>: …',
+  'researched <slug>: go|caveats|blocked → <file>',
+  'plan-reviewed <slug>: <n> blockers, … → <file>',
+  'needs-research <slug>: <what is untried>',
 ];
 
 // Why a parsed report can't be routed against this board, or null. Task-like targets that aren't tasks: fix, sync, verify.
@@ -62,6 +72,7 @@ export function reportProblem(b, ev) {
 
 export const reviewerOf = (f) => `reviewer-${f.slug}`;
 export const architectOf = (f) => `architect-${f.slug}`;
+export const researcherOf = (f) => `researcher-${f.slug}`;
 const note = (f, from, text) => f.notes.push({ at: new Date().toISOString(), from, text });
 const inflight = (f) => (f.inflight ||= { builder: null, reviewer: false, qa: false, architect: null });
 
@@ -73,6 +84,10 @@ function inFlight(b, agent) {
     if (agent === reviewerOf(f) && fl.reviewer) return { slug: f.slug, kind: 'review', round: f.round };
     if (agent === architectOf(f) && fl.architect) return { slug: f.slug, kind: `resolve ${fl.architect}`, round: f.round };
     if (agent === architectOf(f) && f.learn === 'running') return { slug: f.slug, kind: 'learn', round: 0 };
+    // autopilot prep (a stop the dispatcher asked for clears f.prep first, so it isn't taken for a crash)
+    if (agent === architectOf(f) && ['plan', 'revise'].includes(f.prep)) return { slug: f.slug, kind: f.prep, round: f.critics || 0 };
+    if (agent === reviewerOf(f) && f.prep === 'critic') return { slug: f.slug, kind: 'plan-review', round: f.critics || 0 };
+    if (agent === researcherOf(f) && f.prep === 'research') return { slug: f.slug, kind: 'research', round: 0 };
   }
   return null;
 }
@@ -190,6 +205,7 @@ export function applyEvent(b, ev, ctx) {
       break;
     case 'blocked':
       if (f.builder && fl.builder) fl.builder = null;
+      f.prep = null;
       needsYou(f, ev.why, actions);
       break;
     case 'disputed': {
@@ -235,6 +251,40 @@ export function applyEvent(b, ev, ctx) {
       f.verify_since = ctx.head(f.slug);
       actions.push({ do: 'job', agent: f.builder, role: 'builder', kind: 'fix', slug: f.slug, args: ['--inputs', ev.file, '--note', 'the human\'s review (sent from the annotator): handle every comment and answer each in runs/feedback-<n>-reply.md', '--report', `done ${f.slug} fix <sha>`] });
       break;
+    // Autopilot prep: only for features the dispatcher is preparing (f.prep); otherwise the lead's.
+    case 'needs-research':
+      if (f.prep !== 'plan') break;
+      if (f.research) { f.prep = null; actions.push({ do: 'stop', agent: architectOf(f) }); needsYou(f, `the architect wants research again: ${ev.why}`, actions); break; }
+      f.state = 'researching'; f.prep = 'research';
+      note(f, 'dispatcher', `autopilot: research first (${ev.why})`);
+      actions.push({ do: 'stop', agent: architectOf(f) }, { do: 'job', agent: researcherOf(f), role: 'researcher', kind: 'research', slug: f.slug, args: ['--inbox'] });
+      break;
+    case 'researched':
+      if (f.prep !== 'research') break;
+      f.prep = null;
+      actions.push({ do: 'stop', agent: researcherOf(f) });
+      if (ev.verdict === 'blocked' || !ev.verdict) { needsYou(f, `research: ${ev.verdict || 'no verdict'} → research.md`, actions); break; }
+      f.research = ev.verdict; f.state = 'specced'; // planned next, on the research
+      note(f, 'dispatcher', `autopilot: research ${ev.verdict}`);
+      break;
+    case 'planned':
+      if (!['plan', 'revise'].includes(f.prep)) break;
+      f.critics = (f.critics || 0) + 1; f.prep = 'critic';
+      actions.push({ do: 'job', agent: reviewerOf(f), role: 'reviewer', kind: 'plan-review', slug: f.slug, args: ['--inbox'] });
+      break;
+    case 'plan-reviewed':
+      if (f.prep !== 'critic') break;
+      f.prep = null;
+      actions.push({ do: 'stop', agent: reviewerOf(f) });
+      if (!ev.blockers) { f.prep = 'approve'; actions.push({ do: 'approve', slug: f.slug }); }
+      else if ((f.critics || 0) < 2) {
+        f.prep = 'revise';
+        actions.push({ do: 'job', agent: architectOf(f), role: 'architect', kind: 'plan', slug: f.slug, args: ['--inbox', '--revise', 'runs/plan-review.md'] });
+      } else {
+        actions.push({ do: 'stop', agent: architectOf(f) });
+        needsYou(f, `plan critic: ${ev.blockers} required finding${ev.blockers > 1 ? 's' : ''} left after one revision → runs/plan-review.md`, actions);
+      }
+      break;
     case 'learned':
       f.learn = 'done';
       actions.push({ do: 'stop', agent: architectOf(f) });
@@ -268,9 +318,22 @@ export function reconcile(b, ctx) {
     else if (!why && f.held?.startsWith('after ')) f.held = null;
   }
 
-  // Auto-start ([run] auto_start): Ready features (not on hold) queue themselves in the order they became ready, unless they share
+  // Autopilot: approved specs (specced, not on hold) go to the architect without the lead, oldest first; as many
+  // prepare at once as builders may run.
+  if (ctx.autopilot) {
+    let prepping = live.filter((x) => x.prep && ['planning', 'researching'].includes(x.state)).length;
+    for (const f of live.filter((x) => x.state === 'specced' && !x.on_hold).sort((x, y) => (x.created || '').localeCompare(y.created || ''))) {
+      if (prepping >= ctx.maxParallel) break;
+      prepping += 1;
+      Object.assign(f, { state: 'planning', prep: 'plan', autopilot: true, critics: 0 });
+      note(f, 'dispatcher', 'autopilot: planning');
+      actions.push({ do: 'job', agent: architectOf(f), role: 'architect', kind: 'plan', slug: f.slug, args: ['--inbox'] });
+    }
+  }
+
+  // Auto-start ([run] auto_start, or autopilot): Ready features (not on hold) queue themselves in the order they became ready, unless they share
   // files with work in progress; then they wait (f.held says why) and you can start them anyway.
-  if (ctx.autoStart) {
+  if (ctx.autoStart || ctx.autopilot) {
     for (const f of live.filter((x) => x.state === 'ready' && !x.on_hold && Object.keys(x.tasks).length).sort((x, y) => (x.ready_since || x.created || '').localeCompare(y.ready_since || y.created || ''))) {
       if (waitsFor(f)) continue;
       const ov = overlapsInProgress(b, f);

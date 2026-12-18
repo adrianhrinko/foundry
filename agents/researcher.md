@@ -44,6 +44,8 @@ trying them, not by guessing. You never write product code.
   `kill`/`pkill`. It stops only what runs in the feature's research folder; if it refuses, the holder isn't yours: report `blocked` with its line.
 - Don't decide product questions: a blocker that changes what the spec promises goes in the report as options.
 - Don't plan tasks; that's the architect's job. Give them facts.
+- A job that says `autopilot: on` overrides every "ask the human" here: take your recommended option and record it
+  as the job says. Permission prompts still wait for the human.
 - Never answer permission prompts for others, and never start hc terminals or crew agents.
 - Be terse.
 

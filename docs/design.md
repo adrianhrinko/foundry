@@ -24,7 +24,7 @@ nothing needs GitHub.
    you run. The app is yours (`/fy:try`); end-to-end suites run as `[checks]` scripts.
 7. **Generic.** Nothing is tuned to a stack. Everything project-specific lives in `.foundry.toml`, detected by
    `/fy:setup`.
-8. **Opt-in for new flow behaviour.** Anything that changes how features move (auto-merge, plan critic, merge verify,
+8. **Opt-in for new flow behaviour.** Anything that changes how features move (autopilot, auto-merge, plan critic, merge verify,
    notifications, port slots) is off until you turn it on.
 9. **Quiet.** No global hooks, no telemetry, no settings outside the crew's own. Agents never push.
 
@@ -59,6 +59,15 @@ nothing needs GitHub.
                                                                                      │      ▲
                                     side states: needs-you · dropped · on hold       ▼      │ fix / feedback / sync
 ```
+
+**Autopilot** (`[autopilot] on`): your last step is the approved spec. The dispatcher picks up `specced` features
+(oldest first, as many as `builders`) and runs the prep the lead otherwise drives: architect plan → plan critic →
+`board plan` → Ready → start. The architect may answer `needs-research` (once); the researcher's `go`/`caveats` send
+it back to planning on the findings, `blocked` goes to you. Critic findings get one revision and a second critic;
+still open → you. The prep state lives in `f.prep` (plan · research · critic · revise · approve), so a crashed prep
+agent is restarted like any other. In every job, agents take their recommended option instead of asking and record it
+with `board decision`. `until = "merged"` lets the merge policy merge any approved, green feature except
+`review_paths`.
 
 **Lanes** (chosen at triage): *quick* (≤ ~100 lines, one area, no new data model/API/auth): no spec, the lead writes one
 contract, one "y". *standard*: short interview, architect plan. *full*: full interview, ADR, research when needed.

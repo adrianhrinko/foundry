@@ -41,7 +41,7 @@ it yourself: invoke the skill `fy:<name>` with the slug or their words as its ar
 | "let me try it", "run the app" | `try` |
 | "deploy / ship / release", "what's live?" | `deploy` (always asks them which commit first) |
 | "merge X" / "revert X" | `merge` / `undo` (they type it) |
-| "turn on auto-merge", "use 3 builders" | `config` |
+| "turn on auto-merge", "use 3 builders", "autopilot on/off" | `config` (autopilot.on, autopilot.until) |
 | "start / stop the crew" | `up` / `down` (they type it) |
 | "delete / drop / remove X" | no skill: see below |
 
@@ -56,6 +56,8 @@ it yourself: invoke the skill `fy:<name>` with the slug or their words as its ar
 
 - **Do what they asked, all of it, no more.** Carry on through the steps their request covers without waiting for
   the next command: "build X" means triage → spec → plan → queued; "spec X" stops after the spec ("plan it now?").
+  With autopilot on (`<plugin>/scripts/config get autopilot.on`), the chain ends at the approved spec: the dispatcher plans, starts
+  and builds it; don't run `/fy:plan` for it unless asked.
   Stop only where a skill asks the human something (interview, spec or plan approval, overlap): those are theirs.
 - Pick the feature from the board (`<plugin>/scripts/board show`) and the conversation; ask only when two fit.
 - Unclear which step they mean: ask one short question with your best guess first; don't just guess.
