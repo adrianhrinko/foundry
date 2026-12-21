@@ -393,7 +393,7 @@ export function reconcile(b, ctx) {
         actions.push({ do: 'summary', slug: f.slug });
         const m = ctx.mergePolicy ? mergeDecision(f, ctx.mergePolicy, ctx.diffStat?.(f.slug) ?? null) : { auto: false };
         if (m.auto) actions.push({ do: 'automerge', slug: f.slug, why: m.why });
-        else actions.push({ do: 'notify', text: `${f.slug} ready for your review: ${f.title}` });
+        else actions.push({ do: 'notify', text: `${f.slug} ready for your review: ${f.title}${m.why ? ` · not auto-merged: ${m.why}` : ''}` });
       } else if (f.round < ctx.maxRounds) {
         f.lessons = true;
         f.round += 1; f.phase = 'fixing'; fl.builder = 'fix';

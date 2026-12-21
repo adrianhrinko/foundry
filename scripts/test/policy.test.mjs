@@ -27,6 +27,10 @@ test('quick policy merges a clean quick feature; standard lane still waits', () 
 
 test('per-feature override beats the policy both ways', () => {
   assert.equal(mergeDecision(ready({ lane: 'standard', auto_merge: 'yes' }), policy(), small).auto, true);
+  assert.equal(mergeDecision(ready({ auto_merge: 'yes', decisions: [{ text: 'x' }], round: 2 }), policy(), { lines: 900, files: ['src/a.ts'] }).auto, true,
+    'auto-merge on: decisions, fix rounds and size do not hold it');
+  assert.match(mergeDecision(ready({ auto_merge: 'yes' }), policy(), { lines: 5, files: ['db/migrations/1.sql'] }).why, /touches db\/migrations/);
+  assert.match(mergeDecision(ready({ auto_merge: 'yes', review: { status: 'changes' } }), policy(), small).why, /did not approve/);
   assert.equal(mergeDecision(ready({ auto_merge: 'no' }), policy({ auto: 'always' }), small).auto, false);
 });
 
@@ -43,7 +47,7 @@ test('guardrails: any one of them sends it to you, with the reason', () => {
   assert.throws(() => normalizeConfig({ merge: { auto: 'sometimes' } }), /\[merge\] auto/);
 });
 
-test('autopilot until merged: approved + green merges whatever its size or decisions; review_paths still wait', () => {
+test('autopilot: approved + green merges whatever its size or decisions; review_paths still wait', () => {
   const p = policy({ autopilot: true });
   const big = { lines: 900, files: ['src/a.ts'] };
   assert.equal(mergeDecision(ready({ lane: 'full', decisions: [{ text: 'x' }], round: 2 }), p, big).auto, true);

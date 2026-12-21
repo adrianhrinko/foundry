@@ -55,7 +55,7 @@ function ctx() {
     maxRounds: cfg.max_fix_rounds ?? 2,
     maxParallel: Number(cfg.builders || 2),
     stallMinutes: cfg.dispatch.stall_minutes,
-    mergePolicy: cfg.autopilot.on && cfg.autopilot.until === 'merged' ? { ...cfg.merge, autopilot: true } : cfg.merge,
+    mergePolicy: cfg.autopilot.on ? { ...cfg.merge, autopilot: true } : cfg.merge,
     diffStat: (slug) => {
       const b = readBoard(project), f = b.features[slug];
       try {

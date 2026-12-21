@@ -41,7 +41,7 @@ it yourself: invoke the skill `fy:<name>` with the slug or their words as its ar
 | "let me try it", "run the app" | `try` |
 | "deploy / ship / release", "what's live?" | `deploy` (always asks them which commit first) |
 | "merge X" / "revert X" | `merge` / `undo` (they type it) |
-| "turn on auto-merge", "use 3 builders", "autopilot on/off" | `config` (autopilot.on, autopilot.until) |
+| "turn on auto-merge", "use 3 builders", "autopilot on/off" | `config` (autopilot.on) |
 | "start / stop the crew" | `up` / `down` (they type it) |
 | "delete / drop / remove X" | no skill: see below |
 

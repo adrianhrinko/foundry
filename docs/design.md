@@ -66,8 +66,8 @@ nothing needs GitHub.
 it back to planning on the findings, `blocked` goes to you. Critic findings get one revision and a second critic;
 still open → you. The prep state lives in `f.prep` (plan · research · critic · revise · approve), so a crashed prep
 agent is restarted like any other. In every job, agents take their recommended option instead of asking and record it
-with `board decision`. `until = "merged"` lets the merge policy merge any approved, green feature except
-`review_paths`.
+with `board decision`. It then merges any approved, green feature except `review_paths` (the same rule as a feature
+with auto-merge on; only the blanket `[merge] auto` policy keeps the extra guardrails).
 
 **Lanes** (chosen at triage): *quick* (≤ ~100 lines, one area, no new data model/API/auth): no spec, the lead writes one
 contract, one "y". *standard*: short interview, architect plan. *full*: full interview, ADR, research when needed.

@@ -103,10 +103,9 @@ export function loadConfig(repo) {
 //   [models]  <role> = "opus"   a role's model · builder_fix = "opus": from fix round 2 the builder hands the fix to a
 //             subagent on that model
 //   [autopilot] on = false   true: an approved spec goes on by itself: research when the architect asks for it,
-//             plan, plan critic (stands in for your approval), Ready, start. Agents take their recommended option
-//             instead of asking you and record it as a decision. Real stops still come to you.
-//             until = "review" (default: you review and merge) | "merged" (merges when review and checks pass,
-//             only [merge] review_paths still wait for you)
+//             plan, plan critic (stands in for your approval), Ready, start, merge once review and checks pass
+//             (only [merge] review_paths still wait for you). Agents take their recommended option instead of
+//             asking you and record it as a decision. Real stops still come to you.
 //   [notify]  desktop = false   true: a desktop notification when you're needed (macOS, or notify-send on Linux)
 //             command = ""      run with the text in env FOUNDRY_MESSAGE (and FOUNDRY_PROJECT), e.g. a push to your phone
 export function normalizeConfig(raw) {
@@ -196,9 +195,8 @@ export function normalizeConfig(raw) {
     if (!(Array.isArray(v) && v.every((x) => typeof x === 'string' && x.trim()))) fail(`.foundry.toml: [skills] ${k} must be a list of skill names`);
   }
   // [autopilot]: off by default; approved specs go on to Ready and start by themselves (lib/rules.mjs).
-  cfg.autopilot = { on: false, until: 'review', ...(raw.autopilot || {}) };
+  cfg.autopilot = { on: raw.autopilot?.on ?? false }; // an old `until` key is ignored: autopilot always goes on to merged
   if (typeof cfg.autopilot.on !== 'boolean') fail('.foundry.toml: [autopilot] on must be true or false');
-  if (!['review', 'merged'].includes(cfg.autopilot.until)) fail('.foundry.toml: [autopilot] until must be "review" or "merged"');
   return cfg;
 }
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Autopilot end to end with fake agents in real hc terminals (needs hc; no Herdr window, no LLM, no network).
-# Two approved specs and [autopilot] on, until = "merged": the dispatcher plans both (one asks for research first),
+# Two approved specs and [autopilot] on: the dispatcher plans both (one asks for research first),
 # the plan critic approves them, they start, build, pass review and verify, and merge by themselves. Nobody types.
 set -euo pipefail
 S="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -20,7 +20,7 @@ until_state() { # slug state [seconds]
 
 mkdir -p "$R" && cd "$R"
 git init -q -b main && git config user.email t@t && git config user.name t
-printf 'base_branch = "main"\n[checks]\nlint = "true"\n[autopilot]\non = true\nuntil = "merged"\n' > .foundry.toml
+printf 'base_branch = "main"\n[checks]\nlint = "true"\n[autopilot]\non = true\n' > .foundry.toml
 echo base > README && git add -A && git commit -qm init
 
 $B init >/dev/null

@@ -37,9 +37,8 @@ test('[plan] critic is off by default and only takes off, full or all', () => {
   assert.match(bad.stderr, /\[plan\] critic/);
 });
 
-test('[autopilot] is off by default, until review; validates its values', () => {
-  assert.deepEqual(normalizeConfig({}).autopilot, { on: false, until: 'review' });
-  assert.equal(normalizeConfig({ autopilot: { on: true, until: 'merged' } }).autopilot.until, 'merged');
+test('[autopilot] is off by default; validates on; an old until key is ignored', () => {
+  assert.deepEqual(normalizeConfig({}).autopilot, { on: false });
+  assert.deepEqual(normalizeConfig({ autopilot: { on: true, until: 'review' } }).autopilot, { on: true });
   assert.throws(() => normalizeConfig({ autopilot: { on: 'yes' } }), /autopilot\] on/);
-  assert.throws(() => normalizeConfig({ autopilot: { until: 'ready' } }), /autopilot\] until/);
 });
