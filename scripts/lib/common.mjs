@@ -88,7 +88,9 @@ export function loadConfig(repo) {
 //   [check]   clean = false   true: task acceptance runs in a throwaway checkout of the task's commit, not the live worktree
 //   [deploy]  run = "…"  prepare, env (as [app])  checks = ["build"] (names from [checks], run first)
 //             confirm = true (default; false: no second click)   optional: without it there is no deploy anywhere
-//   [dispatch] stall_minutes = 45   a building feature with no report for this long (and no agent working) is flagged once; 0 = off
+//   [build]   parallel = false   true: a wave's tasks that share no files are written at once by implementer subagents in
+//             the feature's worktree (batches in the job); the builder then runs each one's acceptance and commits it
+//   [dispatch] stall_minutes = 45  a building feature with no report for this long (and no agent working) is flagged once; 0 = off
 //   [plan]    critic = "off" (default) | "full" | "all"   the reviewer checks a plan before you approve it (full lane / every lane)
 //             max_tasks = 10   board plan warns above it; max_lines = 0 (off) a feature's budget of changed code+test lines:
 //             the architect plans within it, the plan critic and the reviewer flag a feature over it
@@ -172,6 +174,9 @@ export function normalizeConfig(raw) {
   // [run]: auto_start = true queues Ready features by itself (held back while they overlap work in progress).
   cfg.run = { auto_start: true, ...(raw.run || {}) };
   if (typeof cfg.run.auto_start !== 'boolean') fail('.foundry.toml: [run] auto_start must be true or false');
+  // [build]: parallel = true has the builder write a wave's file-disjoint tasks at once (subagents in its worktree).
+  cfg.build = { parallel: false, ...(raw.build || {}) };
+  if (typeof cfg.build.parallel !== 'boolean') fail('.foundry.toml: [build] parallel must be true or false');
   cfg.dispatch = { stall_minutes: 45, ...(raw.dispatch || {}) };
   if (!(Number.isFinite(cfg.dispatch.stall_minutes) && cfg.dispatch.stall_minutes >= 0)) fail('.foundry.toml: [dispatch] stall_minutes must be a number ≥ 0 (0 = off)');
   cfg.learn = { max_kb: 12, ...(raw.learn || {}) };

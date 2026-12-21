@@ -84,7 +84,8 @@ review (yours via the annotator, or the lead's) brings it back through review an
 
 **Plans** are vertical slices: each task delivers one behaviour end to end, ≤ ~100 lines, with `criteria` (the spec's
 numbered acceptance criteria it covers), `files`, `acceptance`, `wiring`, `frozen`, `depends_on`. The builder runs
-tasks in waves; tasks sharing files never run in parallel. With `[plan] critic`, the reviewer checks the plan against
+tasks in waves; tasks sharing files never run in parallel. With `[build] parallel`, a wave's file-disjoint tasks are
+written at once by implementer subagents in the feature's worktree; the builder still checks and commits them one by one. With `[plan] critic`, the reviewer checks the plan against
 the spec, ADR and learnings; required findings go back to the architect once before you see the plan.
 
 **Escalation: architect first, then you.** The architect may correct a check that contradicts the spec, give the

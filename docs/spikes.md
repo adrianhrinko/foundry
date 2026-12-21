@@ -21,5 +21,5 @@ Other notes:
 | b | `hc events` for status | ✅ `hc events --json --label foundry.project=<p>`: a snapshot line, then `{type: status\|turn\|finished\|…, terminal, data}` | dispatcher follows crew status (blocked, error, exit) from here |
 | c | Notify the user from a script | ✅ printing `ESC ] 7501 ; state=blocked ESC \` makes a plain program a **blocked agent** in Herdr (`state=working/idle/done` too). Other payload shapes are ignored | dispatcher shows `blocked` when something needs you, so Herdr's own attention UI does the notifying |
 | c' | …but | `hc send` refuses to deliver to a `blocked` program | **crew reports go to an inbox file** (`board report`), not to the dispatcher by `hc send`. Also survives a dispatcher restart |
-| d | subagent `isolation: worktree` | not yet tested | test with the first parallel build |
+| d | subagent `isolation: worktree` | dropped: never used in mealflow runs; its worktree has no deps and is outside the feature's area (stack, locked, freeport, ports) | `[build] parallel` runs implementer subagents in the feature's own worktree instead |
 | e | Herdr mod APIs | not yet tested | test at step 7 |

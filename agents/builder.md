@@ -26,9 +26,10 @@ For each wave in order, for each task:
 5. Commit `<slug> <task>: <what>` and report `done` for that task. Never push. The check finds a task's changes by
    that prefix, so every commit for a task (fixes too) starts with `<slug> <task>:`.
 
-Parallel waves: tasks in one wave that share no files may go to implementer subagents (Agent tool,
-`isolation: "worktree"`, one task each, with the contract and these rules). Merge their branches into the
-feature branch yourself, then run each task's acceptance and report each `done`.
+Batches (the job lists a wave as `[T1 ∥ T3] → T2`): the tasks in brackets are written at once, one implementer
+subagent each, in this worktree, as the job says. They only write code and tests; checking, `git add` (only that task's
+files), committing and reporting stay yours, one task at a time, steps 4–5 above. A subagent that touched files outside
+its contract: check that no other task of the batch owns them before you commit.
 
 ## fix · sync
 - **fix**: fix exactly the findings in the listed inputs (check log, review, evidence, or a resolution). Commit, report.

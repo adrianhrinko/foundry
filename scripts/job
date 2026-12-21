@@ -67,6 +67,9 @@ runMain(() => {
   const L = [`# job · ${agent} · ${kind} · ${slug}`, `feature: ${f.title} (${f.lane} lane)`];
   if (f.worktree) L.push(`worktree: ${f.worktree}`, `branch: ${f.branch} · base: ${base}${base !== cfg.base_branch ? ` (built on ${f.stacked_on}, not merged yet)` : ''} · local only: commit, never push`);
   L.push(`board: ${BOARD} (contracts: board task get ${slug} <task>)`, `feature dir: ${fdir}`);
+  // docs/foundry/project.md (written by /fy:setup): what the project is, for whom, its scope and architecture.
+  const brief = [f.worktree, repo].filter(Boolean).map((d) => path.join(d, 'docs', 'foundry', 'project.md')).find((p) => fs.existsSync(p));
+  if (brief && !['fix', 'sync', 'learn'].includes(kind)) L.push(`project: ${brief} (what we build, for whom, scope, non-goals, stack, architecture: stay inside it; flag a conflict)`);
   if (fs.existsSync(spec)) L.push(`spec: ${spec}`);
   const research = path.join(fdir, 'research.md');
   if (kind === 'plan' && fs.existsSync(research)) L.push(`research: ${research} (the researcher's spike: build the plan on its findings)`);
@@ -106,8 +109,32 @@ runMain(() => {
     }
     if (kind === 'build') {
       const w = waves(f).map((x) => x.filter((t) => tasks.includes(t))).filter((x) => x.length);
-      L.push('', 'Do: build the tasks wave by wave. Tasks in one wave may run as parallel implementer subagents', '(isolation: worktree) unless they share files; merge their branches into the feature branch.');
-      w.forEach((x, i) => L.push(`wave ${i + 1}: ${x.join(', ')}`));
+      if (cfg.build.parallel) {
+        // [build] parallel: each wave splits into batches of tasks with no shared files; a batch's tasks are written at once.
+        L.push('', 'Do: build the tasks wave by wave, batch by batch. A batch of several tasks runs in parallel: one implementer',
+          'subagent per task (Agent tool, general-purpose, no isolation: they work in this worktree), all started in one message.',
+          'Give each its contract (board task get), the spec, the learnings and these rules: write only that task\'s code and',
+          'tests, edit only its contract\'s files (another one only if it must; it names it in its answer), never run git',
+          'commands that change anything (add, commit, stash, checkout, reset, restore: other tasks are being written next to it),',
+          'never use the shared stack (no stack take, no locked). When all of a batch are back: for each task in turn run its',
+          'acceptance yourself, fix what fails, git add only its files, commit and report it, as for a task you write yourself.');
+        const overlaps = (a, b) => a.some((x) => b.some((y) => { const p = x.split('*')[0], q = y.split('*')[0]; return p === q || p.startsWith(q.replace(/\/?$/, '/')) || q.startsWith(p.replace(/\/?$/, '/')); }));
+        w.forEach((x, i) => {
+          const left = [...x], batches = [];
+          while (left.length) {
+            const b = [], files = [];
+            for (const id of [...left]) {
+              const fl = f.tasks[id].contract.files || [];
+              if (!overlaps(fl, files)) { b.push(id); files.push(...fl); left.splice(left.indexOf(id), 1); }
+            }
+            batches.push(b);
+          }
+          L.push(`wave ${i + 1}: ${batches.map((b) => (b.length > 1 ? `[${b.join(' ∥ ')}]` : b[0])).join(' → ')}`);
+        });
+      } else {
+        L.push('', 'Do: build the tasks wave by wave, one task at a time.');
+        w.forEach((x, i) => L.push(`wave ${i + 1}: ${x.join(', ')}`));
+      }
       R.push(`after each task: ${report(`done ${slug} <task> <short-sha>`)}`);
     } else if (kind === 'fix') {
       if (!opt.inputs) fail('fix needs --inputs');
