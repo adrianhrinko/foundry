@@ -420,6 +420,7 @@ export default class FoundryBoard extends View {
         .child(div().flex_1())
         .when(f.state === "idea", (e) => e.child(this.btn(t, "spec", "Spec in lead", () => this.act("Spec", `${s}/crew`, ["lead", `/fy:spec ${f.slug}`]), true)))
         .when(f.state === "specced", (e) => e.child(this.btn(t, "plan", "Plan in lead", () => this.act("Plan", `${s}/crew`, ["lead", `/fy:plan ${f.slug}`]), true)))
+        .when(f.state === "needs-you", (e) => e.child(this.btn(t, "decide", "Resolve in lead", () => this.act("Resolve", `${s}/crew`, ["lead", `/fy:decide ${f.slug}`]), true)))
         .when(["specced", "planning", "planned"].includes(f.state) && Object.keys(f.tasks || {}).length > 0, (e) =>
           e.child(this.btn(t, "ready", "Approve plan", () => this.markReady(f), true)))
         .when(f.state === "ready" && !f.on_hold && !bl.hard.length && (!this.autoStart || Boolean(f.held) || Boolean(bl.soft)), (e) => e.child(this.btn(t, "start",
