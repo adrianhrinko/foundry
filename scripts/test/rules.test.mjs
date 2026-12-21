@@ -340,7 +340,7 @@ test('reportProblem: unknown feature or task, or a placeholder sha, is rejected;
   assert.match(reportProblem(b, parseReport('blocked <slug>: x')), /no feature/);
 });
 
-test('watchdog: a building feature with no report for stall_minutes, no agent working → flagged once; a report resets it', () => {
+test('watchdog: a building feature with no report for stall_minutes, no agent working → flagged, again with backoff; a report resets it', () => {
   const b = board(['a', ['T1', 'T2']]);
   const t0 = Date.parse('2026-12-02T10:00:00Z'), min = 60_000;
   const at = (m) => ctx({ now: t0 + m * min, stallMinutes: 45 });
@@ -356,10 +356,18 @@ test('watchdog: a building feature with no report for stall_minutes, no agent wo
   assert.match(first[0], /a: no progress for 50 min/);
   assert.equal(b.features.a.state, 'building', 'no state change');
   assert.match(b.features.a.notes.at(-1).text, /no progress/);
-  assert.deepEqual(notes(reconcile(b, at(90))), [], 'once');
-  applyEvent(b, parseReport('done a T1 abc1234'), at(91));
+  assert.deepEqual(notes(reconcile(b, at(90))), [], 'not again before 2 × stall_minutes');
+  assert.equal(b.features.a.attention ?? null, null, 'the first flag is only a note');
+  const second = notes(reconcile(b, at(141)));
+  assert.equal(second.length, 1, 'again after 2 × 45 min');
+  assert.match(b.features.a.attention, /^no progress for 2 h/);
+  assert.equal(attentionState(b), 'blocked', 'from the second flag on it needs you');
+  assert.deepEqual(notes(reconcile(b, at(300))), [], 'the third waits 4 × 45 min');
+  assert.equal(notes(reconcile(b, at(322))).length, 1);
+  applyEvent(b, parseReport('done a T1 abc1234'), at(323));
   assert.equal(b.features.a.stalled, null);
-  assert.equal(notes(reconcile(b, at(140))).length, 1, 'flagged again after a new quiet spell');
+  assert.equal(b.features.a.attention, null, 'a report clears it');
+  assert.equal(notes(reconcile(b, at(372))).length, 1, 'flagged again after a new quiet spell');
   const off = board(['o', ['T1']]);
   reconcile(off, ctx({ now: t0, stallMinutes: 0 }));
   assert.deepEqual(notes(reconcile(off, ctx({ now: t0 + 600 * min, stallMinutes: 0 }))), [], '0 = off');
@@ -469,4 +477,42 @@ test('autopilot report grammar', () => {
   assert.deepEqual(parseReport('needs-research a: untried API'), { kind: 'needs-research', slug: 'a', why: 'untried API' });
   assert.deepEqual(parseReport('researched a: caveats → /r.md'), { kind: 'researched', slug: 'a', verdict: 'caveats' });
   assert.deepEqual(parseReport('plan-reviewed a: 3 blockers, 1 should → /p'), { kind: 'plan-reviewed', slug: 'a', blockers: 3 });
+});
+
+test('an agent stuck in error with a job in flight is restarted fresh after 5 min, once; again → you', () => {
+  const b = board(['a', ['T1']]);
+  const t0 = Date.parse('2026-12-02T10:00:00Z'), min = 60_000;
+  const at = (m) => ctx({ now: t0 + m * min, stallMinutes: 0 });
+  reconcile(b, at(0));
+  applyEvent(b, parseReport('agent builder-a error'), at(1));
+  assert.deepEqual(reconcile(b, at(4)).filter((x) => x.do === 'restart'), [], 'it may recover by itself');
+  applyEvent(b, parseReport('agent builder-a error'), at(5));
+  assert.deepEqual(reconcile(b, at(6)).filter((x) => x.do === 'restart'), [{ do: 'restart', agent: 'builder-a', slug: 'a', fresh: true }], 'measured from the first error');
+  assert.equal(b.attention['builder-a'], undefined);
+  applyEvent(b, parseReport('agent builder-a error'), at(7));
+  reconcile(b, at(13));
+  assert.equal(b.features.a.state, 'needs-you');
+  assert.match(b.features.a.attention, /failed twice/);
+  const w = board(['w', ['T1']]);
+  reconcile(w, at(0));
+  applyEvent(w, parseReport('agent builder-w error'), at(1));
+  applyEvent(w, parseReport('agent builder-w working'), at(2));
+  assert.deepEqual(reconcile(w, at(10)).filter((x) => x.do === 'restart'), [], 'it recovered');
+  const idle = board(['i', []]);
+  applyEvent(idle, parseReport('agent reviewer-i error'), at(0));
+  assert.deepEqual(reconcile(idle, at(10)).filter((x) => x.do === 'restart'), [], 'no job in flight: nothing to resend');
+});
+
+test('[verify] triage in the qa report: flaky is noted; base red is noted, notified and blocks auto-merge', () => {
+  assert.deepEqual(parseReport('qa a: pass · flaky: test,lint · base red: e2e'), { kind: 'qa', slug: 'a', pass: true, flaky: ['test', 'lint'], base_red: ['e2e'] });
+  assert.deepEqual(parseReport('qa a: pass'), { kind: 'qa', slug: 'a', pass: true, flaky: [], base_red: [] });
+  const b = board(['a', ['T1']]);
+  reconcile(b, ctx());
+  ev(b, 'done a T1 x'); ev(b, 'checked a T1 pass /l'); reconcile(b, ctx());
+  ev(b, 'review a: 0 blockers');
+  const acts = ev(b, 'qa a: pass · base red: e2e');
+  assert.match(acts.find((x) => x.do === 'notify').text, /e2e fails on the base branch too/);
+  const r = reconcile(b, ctx({ mergePolicy: { auto: 'always', max_lines: 999, review_paths: [] }, diffStat: () => ({ lines: 1, files: ['x'] }) }));
+  assert.equal(b.features.a.state, 'review');
+  assert.deepEqual(r.filter((x) => x.do === 'automerge'), [], 'not merged on its own while the base is red');
 });

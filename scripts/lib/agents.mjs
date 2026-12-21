@@ -92,7 +92,8 @@ export function agentArgv({ agent, project, repo, cfg, first, env: extra = {} })
   const env = ['env', `FOUNDRY_AGENT=${agent}`, ...crewEnv(), ...Object.entries(extra).map(([k, v]) => `${k}=${v}`)];
   if (process.env.FOUNDRY_CREW_CMD) return [...env, ...JSON.parse(process.env.FOUNDRY_CREW_CMD), ...(first ? [first] : [])];
   const a = [...env, 'claude', '--agent', `fy:${role}`, '--permission-mode', 'auto',
-    '--settings', renderSettings(project, repo)]; // no --add-dir: it asks for folder trust every session; allow rules cover the worktrees
+    '--settings', renderSettings(project, repo), // no --add-dir: it asks for folder trust every session; allow rules cover the worktrees
+    '--append-system-prompt-file', path.join(ROOT, 'references', 'crew-rules.md')]; // the rules every role shares
   if (!installed) a.push('--plugin-dir', ROOT);
   if (cfg.models?.[role]) a.push('--model', cfg.models[role]);
   a.push(first || `foundry boot: agent=${agent} project=${project} repo=${repo} board=${path.join(ROOT, 'scripts', 'board')}. Reply "ready" and wait for jobs.`);

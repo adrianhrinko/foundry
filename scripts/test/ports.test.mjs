@@ -90,3 +90,12 @@ test('a feature agent gets its slot env', async () => {
     assert.ok(argv.indexOf('DB_PORT=5632') < argv.indexOf('fake'), 'env comes before the command');
   } finally { delete process.env.FOUNDRY_CREW_CMD; }
 });
+
+test('every crew agent gets the shared crew rules appended to its system prompt', async () => {
+  const { agentArgv, ROOT } = await import('../lib/agents.mjs');
+  const argv = agentArgv({ agent: 'reviewer-v', project: 'p', repo: '/r', cfg: {}, env: {} });
+  const i = argv.indexOf('--append-system-prompt-file');
+  assert.ok(i > 0);
+  assert.equal(argv[i + 1], path.join(ROOT, 'references', 'crew-rules.md'));
+  assert.match(fs.readFileSync(argv[i + 1], 'utf8'), /foundry crew: rules for every role/);
+});

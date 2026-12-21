@@ -15,13 +15,17 @@ import { mergeDecision } from './policy.mjs';
 import { overlapsInProgress, overlapText, blockers, blockerText, freeSlot } from './store.mjs';
 
 const ACTIVE = ['building', 'review'];
+const ERROR_MS = 5 * 60_000; // an agent in error this long with a job in flight is restarted
 
 export function parseReport(line) {
   const s = line.trim();
   let m;
   if ((m = s.match(/^done (\S+) (\S+) (\S+)/))) return { kind: 'done', slug: m[1], task: m[2], sha: m[3] };
   if ((m = s.match(/^review (\S+): (\d+) blockers?/))) return { kind: 'review', slug: m[1], blockers: Number(m[2]) };
-  if ((m = s.match(/^qa (\S+): (pass|fail)/))) return { kind: 'qa', slug: m[1], pass: m[2] === 'pass' };
+  if ((m = s.match(/^qa (\S+): (pass|fail)/))) {
+    const list = (k) => s.match(new RegExp(`${k}: (\\S+)`))?.[1].split(',') || [];
+    return { kind: 'qa', slug: m[1], pass: m[2] === 'pass', flaky: list('flaky'), base_red: list('base red') };
+  }
   if ((m = s.match(/^(blocked|disputed|resolved|escalated) (\S+?)(?: (\S+?))?:\s*(.*)$/))) return { kind: m[1], slug: m[2], task: m[3] || null, why: m[4] };
   // agents sometimes drop the colon (`blocked <slug> T1 /path/blocked-T1.md`): still route it, or the feature sits forever
   if ((m = s.match(/^(blocked|disputed|resolved|escalated) (\S+) (T\d+)(?: (.*))?$/))) return { kind: m[1], slug: m[2], task: m[3], why: m[4] || '' };
@@ -46,7 +50,7 @@ export function parseReport(line) {
 export const REPORT_FORMATS = [
   'done <slug> <task|fix|sync> <sha>',
   'review <slug>: <n> blockers, … → <file>',
-  'qa <slug>: pass|fail …',
+  'qa <slug>: pass|fail [flaky: a,b] [base red: c]',
   'blocked|disputed|resolved|escalated <slug> [<task>]: <why, one line>',
   'feedback <slug> <file>',
   'mergefix <slug> <evidence>',
@@ -115,7 +119,9 @@ export function applyEvent(b, ev, ctx) {
   if (ev.kind === 'agent') {
     b.attention ||= {};
     // When an agent stopped after working (its turn ended): reconcile resumes a builder that left tasks unfinished.
-    b.idle ||= {}; b.worked ||= {};
+    b.idle ||= {}; b.worked ||= {}; b.errored ||= {};
+    if (ev.status === 'error') b.errored[ev.agent] ||= new Date(ctx.now ?? Date.now()).toISOString();
+    else delete b.errored[ev.agent];
     if (ev.status === 'working') { b.worked[ev.agent] = true; delete b.idle[ev.agent]; }
     else if (['idle', 'done'].includes(ev.status)) {
       if (b.worked[ev.agent]) b.idle[ev.agent] = new Date(ctx.now ?? Date.now()).toISOString();
@@ -144,7 +150,9 @@ export function applyEvent(b, ev, ctx) {
   const f = b.features[ev.slug];
   if (!f) return [{ do: 'log', text: `ignored report for unknown feature: ${ev.slug}` }];
   const fl = inflight(f);
-  f.last_event = new Date(ctx.now ?? Date.now()).toISOString(); f.stalled = null; // progress: the watchdog starts over
+  f.last_event = new Date(ctx.now ?? Date.now()).toISOString(); // progress: the watchdog starts over
+  if (f.attention?.startsWith('no progress')) f.attention = null;
+  f.stalled = null; f.stall_count = 0;
 
   switch (ev.kind) {
     case 'done': {
@@ -189,6 +197,14 @@ export function applyEvent(b, ev, ctx) {
     case 'qa': // from scripts/verify, run by the dispatcher
       f.qa = { status: ev.pass ? 'pass' : 'fail' };
       fl.qa = false;
+      // [verify] triage: checks that only failed once, or fail on the base branch too, aren't this feature's to fix.
+      if (ev.flaky?.length) { f.qa.flaky = ev.flaky; note(f, 'dispatcher', `verify: ${ev.flaky.join(', ')} failed once and passed on a rerun (flaky)`); }
+      if (ev.base_red?.length) {
+        f.qa.base_red = ev.base_red;
+        const text = `${ev.base_red.join(', ')} fail${ev.base_red.length > 1 ? '' : 's'} on the base branch too: not this feature's to fix; fix the base (runs/evidence.md)`;
+        note(f, 'dispatcher', `verify: ${text}`);
+        actions.push({ do: 'notify', text: `${f.slug}: ${text}` });
+      }
       break;
     case 'conflict': // from scripts/merge: the branch no longer merges cleanly into the base
       if (ACTIVE.includes(f.state) && !f.needs_sync && f.phase !== 'sync') {
@@ -451,26 +467,46 @@ export function reconcile(b, ctx) {
   }
 
   // Watchdog ([dispatch] stall_minutes, 0 = off): a building feature with no report for that long while none of its
-  // agents is working gets flagged once (note + notify), no state change. Any report for it starts the clock again.
+  // agents is working is flagged (note + notify), then again after 2×, 4×, … that long while nothing moves. From the
+  // second flag on it also shows on its card and in the Needs-you strip (f.attention). Any report for it starts over.
   const stallMs = (ctx.stallMinutes ?? 45) * 60_000;
   if (stallMs > 0) {
-    for (const f of live.filter((x) => x.state === 'building' && !x.stalled)) {
+    for (const f of live.filter((x) => x.state === 'building')) {
       if (!f.last_event) { f.last_event = new Date(now).toISOString(); continue; } // boards from before the watchdog
       const since = Date.parse(f.last_event);
-      if (now - since < stallMs) continue;
+      const n = f.stalled ? (f.stall_count || 1) : 0;
+      // first flag: stall_minutes after the last report; flag n+1: stall_minutes × 2^n after flag n
+      if (n ? now - Date.parse(f.stalled) < stallMs * 2 ** n : now - since < stallMs) continue;
       if ([f.builder, reviewerOf(f), architectOf(f)].some((a) => a && b.worked?.[a])) continue;
       const mins = Math.round((now - since) / 60_000);
-      f.stalled = new Date(now).toISOString();
-      note(f, 'dispatcher', `no progress for ${mins} min`);
-      actions.push({ do: 'notify', text: `${f.slug}: no progress for ${mins} min (${f.phase || 'build'}); check ${f.builder || 'its crew'}` });
+      const span = mins >= 120 ? `${Math.round(mins / 60)} h` : `${mins} min`;
+      f.stalled = new Date(now).toISOString(); f.stall_count = n + 1;
+      note(f, 'dispatcher', `no progress for ${span}`);
+      if (n) f.attention = `no progress for ${span} (${f.phase || 'build'}): check ${f.builder || 'its crew'}`;
+      actions.push({ do: 'notify', text: `${f.slug}: no progress for ${span} (${f.phase || 'build'}); check ${f.builder || 'its crew'}` });
     }
+  }
+
+  // An agent stuck in Herdr's error state (an API or tool error ended its turn) with a job in flight: after
+  // ERROR_MS it is restarted with its last job, like a crash (once per job; again → you).
+  for (const [agent, at] of Object.entries(b.errored || {})) {
+    if (now - Date.parse(at) < ERROR_MS) continue;
+    delete b.errored[agent];
+    const work = inFlight(b, agent);
+    if (!work) continue;
+    b.restarts ||= {};
+    const key = `${work.slug}:${work.kind}:${work.round}`;
+    if (b.restarts[agent] === key) { needsYou(b.features[work.slug], `${agent} failed twice during ${work.kind} (error state)`, actions); continue; }
+    b.restarts[agent] = key;
+    delete (b.attention || {})[agent];
+    actions.push({ do: 'restart', agent, slug: work.slug, fresh: true }, { do: 'log', text: `${agent} has been in error for ${Math.round((now - Date.parse(at)) / 60_000)} min during ${work.kind} of ${work.slug}; restarting it with the same job` });
   }
   return actions;
 }
 
 // One word for Herdr: what the dispatcher shows as its own agent status.
 export function attentionState(b) {
-  if (Object.keys(b.attention || {}).length || Object.values(b.features).some((f) => f.state === 'needs-you' || (f.state === 'review' && f.attention))) return 'blocked';
+  if (Object.keys(b.attention || {}).length || Object.values(b.features).some((f) => f.state === 'needs-you' || (f.state === 'review' && f.attention) || (f.state === 'building' && f.attention?.startsWith('no progress')))) return 'blocked';
   const working = Object.values(b.features).some((f) => f.state === 'building');
   return working ? 'working' : 'idle';
 }

@@ -153,6 +153,7 @@ async function perform(a) {
       const last = readBoard(project).lastjob?.[a.agent];
       if (!last) return log(`${a.agent}: no job to resend`, '✗');
       const f = readBoard(project).features[a.slug];
+      if (a.fresh) await run(path.join(S, 'space'), ['stop', a.agent]); // stuck in error: a new session, same job
       const learn = f?.learn === 'running' && a.agent.startsWith('architect-');
       const r = await run(path.join(S, 'space'), ['open', a.slug, '--agent', a.agent, '--job', last.file, ...(learn || ['planning', 'researching'].includes(f?.state) ? ['--project'] : [])]);
       return log(r.code ? `${a.agent}: restart failed: ${r.out}` : `${a.agent} restarted with ${path.basename(last.file)}`, r.code ? '✗' : '→');
@@ -195,7 +196,8 @@ async function perform(a) {
       timed('verify', a.slug, 'verify', t0);
       const line = r.out.split('\n').filter((l) => l.startsWith('verify ')).at(-1) || `verify ${a.slug}: fail (verify crashed: ${r.out.slice(0, 120)})`;
       log(line.replace(/ → .*/, ''), r.code ? '✗' : '✓');
-      return handle(`qa ${a.slug}: ${r.code ? 'fail' : 'pass'}`, 'verify');
+      const tri = ['flaky', 'base red'].map((k) => line.match(new RegExp(`· ${k}: (\\S+)`))?.[0]).filter(Boolean).join(' ');
+      return handle(`qa ${a.slug}: ${r.code ? 'fail' : 'pass'}${tri ? ` ${tri}` : ''}`, 'verify');
     }
     case 'stop': return run(path.join(S, 'space'), ['stop', a.agent]);
     case 'approve': { // autopilot: the critic passed the plan, which stands in for your "y"

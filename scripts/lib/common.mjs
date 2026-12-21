@@ -83,15 +83,23 @@ export function loadConfig(repo) {
 //   [merge]   auto = "never"|"quick"|"always"  max_lines, review_paths, push   (see lib/policy.mjs)
 //             verify = true   run [checks] on the merged result in a throwaway worktree before the base branch moves
 //   [verify]  artifacts = ["e2e/screenshots/**", …]   what checks leave behind, kept in runs/verify/artifacts/ for review
+//             triage = false   true: a failed check reruns once (passes → flaky), then on the base branch (fails there too
+//             → "base red", not the feature's); verify passes when every failure is one of those
+//   [check]   clean = false   true: task acceptance runs in a throwaway checkout of the task's commit, not the live worktree
 //   [deploy]  run = "…"  prepare, env (as [app])  checks = ["build"] (names from [checks], run first)
 //             confirm = true (default; false: no second click)   optional: without it there is no deploy anywhere
 //   [dispatch] stall_minutes = 45   a building feature with no report for this long (and no agent working) is flagged once; 0 = off
 //   [plan]    critic = "off" (default) | "full" | "all"   the reviewer checks a plan before you approve it (full lane / every lane)
+//             max_tasks = 10   board plan warns above it; max_lines = 0 (off) a feature's budget of changed code+test lines:
+//             the architect plans within it, the plan critic and the reviewer flag a feature over it
 //   [deploy.targets.<name>]  label = "…" plus any [deploy] key (staging, prod…); the first one is the default
 //   [learn]   max_kb = 12   learnings.md size cap; the architect's learn job merges and prunes entries to stay under it
 //   [ports]   stride = 100  NAME = base port, e.g. FIRESTORE_PORT = 8080   optional: each feature in progress gets a slot
 //             (1, 2, …; the main checkout is 0) and worktree_setup, checks, verify, its crew and try get env
 //             FOUNDRY_SLOT plus NAME = base + slot × stride, so parallel features don't fight over ports
+//   [skills]  builder = ["…"], reviewer, architect, researcher: project skills each role loads before it starts (job files)
+//   [models]  <role> = "opus"   a role's model · builder_fix = "opus": from fix round 2 the builder hands the fix to a
+//             subagent on that model
 //   [autopilot] on = false   true: an approved spec goes on by itself: research when the architect asks for it,
 //             plan, plan critic (stands in for your approval), Ready, start. Agents take their recommended option
 //             instead of asking you and record it as a decision. Real stops still come to you.
@@ -155,8 +163,12 @@ export function normalizeConfig(raw) {
   if (!['never', 'quick', 'always'].includes(cfg.merge.auto)) fail('.foundry.toml: [merge] auto must be "never", "quick" or "always"');
   if (typeof cfg.merge.verify !== 'boolean') fail('.foundry.toml: [merge] verify must be true or false');
   // [verify]: artifacts = globs (in the worktree) verify keeps as evidence, e.g. e2e screenshots.
-  cfg.verify = { artifacts: [], ...(raw.verify || {}) };
+  cfg.verify = { artifacts: [], triage: false, ...(raw.verify || {}) };
+  if (typeof cfg.verify.triage !== 'boolean') fail('.foundry.toml: [verify] triage must be true or false');
   if (!(Array.isArray(cfg.verify.artifacts) && cfg.verify.artifacts.every((x) => typeof x === 'string' && x.trim()))) fail('.foundry.toml: [verify] artifacts must be a list of paths or globs');
+  // [check]: clean = true runs task acceptance in a throwaway checkout of the task's commit (worktree_setup first).
+  cfg.check = { clean: false, ...(raw.check || {}) };
+  if (typeof cfg.check.clean !== 'boolean') fail('.foundry.toml: [check] clean must be true or false');
   // [run]: auto_start = true queues Ready features by itself (held back while they overlap work in progress).
   cfg.run = { auto_start: true, ...(raw.run || {}) };
   if (typeof cfg.run.auto_start !== 'boolean') fail('.foundry.toml: [run] auto_start must be true or false');
@@ -169,8 +181,15 @@ export function normalizeConfig(raw) {
   if (typeof cfg.notify.desktop !== 'boolean') fail('.foundry.toml: [notify] desktop must be true or false');
   if (typeof cfg.notify.command !== 'string') fail('.foundry.toml: [notify] command must be a command string');
   // [plan]: critic = a reviewer pass on the plan before you approve it. Opt-in.
-  cfg.plan = { critic: 'off', ...(raw.plan || {}) };
+  cfg.plan = { critic: 'off', max_tasks: 10, max_lines: 0, ...(raw.plan || {}) };
   if (!['off', 'full', 'all'].includes(cfg.plan.critic)) fail('.foundry.toml: [plan] critic must be "off", "full" or "all"');
+  for (const k of ['max_tasks', 'max_lines']) if (!(Number.isInteger(cfg.plan[k]) && cfg.plan[k] >= 0)) fail(`.foundry.toml: [plan] ${k} must be a whole number ≥ 0`);
+  // [skills]: per role, the project's own skills the agent loads before it starts (names, as the Skill tool knows them).
+  cfg.skills = { ...(raw.skills || {}) };
+  for (const [k, v] of Object.entries(cfg.skills)) {
+    if (!['builder', 'reviewer', 'architect', 'researcher'].includes(k)) fail(`.foundry.toml: [skills] ${k}: roles are builder, reviewer, architect, researcher`);
+    if (!(Array.isArray(v) && v.every((x) => typeof x === 'string' && x.trim()))) fail(`.foundry.toml: [skills] ${k} must be a list of skill names`);
+  }
   // [autopilot]: off by default; approved specs go on to Ready and start by themselves (lib/rules.mjs).
   cfg.autopilot = { on: false, until: 'review', ...(raw.autopilot || {}) };
   if (typeof cfg.autopilot.on !== 'boolean') fail('.foundry.toml: [autopilot] on must be true or false');

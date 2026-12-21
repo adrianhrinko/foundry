@@ -116,9 +116,10 @@ queued if the feature needed fixes or decisions. `/fy:undo` reverts with a new c
   with the accepted formats when it doesn't fit, so the agent resends instead of the feature sitting forever.
 - **Rules** (`lib/rules.mjs`, pure and unit-tested): `applyEvent` handles one report; `reconcile` is level-triggered and
   starts whatever the board says is due: queue, start, verify, review, fix rounds, escalations, syncs, learn jobs.
-- **Recovery:** an agent that exits mid-job is restarted with the same job once (twice → you). A builder that stops with
-  tasks unfinished gets them again once. A building feature with no report for `[dispatch] stall_minutes` while no agent
-  works is flagged once.
+- **Recovery:** an agent that exits mid-job, or sits in Herdr's *error* state for 5 min with a job in flight, is
+  restarted with the same job once (twice → you). A builder that stops with tasks unfinished gets them again once. A
+  building feature with no report for `[dispatch] stall_minutes` while no agent works is flagged, then again with
+  doubling gaps; from the second flag on it needs you.
 - **State:** none of its own beyond the inbox offset; it reads and writes `board.json`, so it can restart any time. It
   restarts itself after a foundry update (exit 75, wrapped by `crew up`) once nothing is in flight.
 - **Tells you** via its own Herdr status (OSC 7501 *blocked*), ⚠ on the board and its Needs-you strip, and with
@@ -143,8 +144,12 @@ worktree or your main checkout; `prepare` runs first. Two ways to keep parallel 
 
 ## Quality mechanisms
 
-- **`scripts/check`** per task: acceptance commands, no stubs (TODO/FIXME/not implemented), frozen paths untouched,
-  wiring symbols used outside their file, scope and clean-tree warnings.
+- **`scripts/check`** per task, on the task's own commits (`<slug> <task>: …`, up to the sha it reported): acceptance
+  commands (with `[check] clean`, in a throwaway checkout of that commit), no stubs (TODO/FIXME/not implemented),
+  frozen paths untouched, wiring symbols used outside their file, scope and later-work warnings.
+- **`scripts/verify`** keeps every run: the previous evidence and logs move to `runs/history/` (merge checks too). With
+  `[verify] triage`, a failure that passes on a rerun is flaky and one that also fails on the base branch is *base red*;
+  neither sends the builder on a fix round.
 - **Contract validation** (`board task add`, `board plan`): wiring entries are tokens, acceptance lines are
   unattended commands, `frozen` never covers a path a sibling task changes; warnings for lint-only acceptance and
   plans over 10 tasks.
@@ -157,7 +162,12 @@ worktree or your main checkout; `prepare` runs first. Two ways to keep parallel 
   entries for their files.
 - **Evidence:** check logs, review files, `evidence.md` (+ `[verify] artifacts` such as e2e screenshots) and a
   summary with effort (agent time, tokens) per feature.
-- **Rationalisation tables** ("red flags") in every role prompt.
+- **Rationalisation tables** ("red flags") in every role prompt. What every role shares (jobs and reports, asking
+  you, autopilot, freeport, permissions) is one file, `references/crew-rules.md`, appended to each agent's system
+  prompt at launch (`--append-system-prompt-file`).
+- **Size budget** (`[plan] max_tasks`, `max_lines`) per project, in the architect's, critic's and reviewer's jobs.
+- **Trust boundaries:** contracts that touch auth, access rules, endpoints, stored or rendered input or external data
+  name who is denied and test it; the plan critic requires it.
 
 ## Permissions
 
@@ -165,7 +175,8 @@ Crew agents run in auto mode with `settings/crew.json` rendered per project: all
 of the repo and edits in worktrees and `~/.foundry`; **ask** for anything outside the repo, irreversible git (push,
 reset --hard, rebase, branch delete, …), `gh api`/releases, remote shells/copies (ssh, scp, rsync), deploys, kill,
 `rm -r` of the home folder, keychain secrets, `.env*`/credentials, CI workflows and security rules. Ask rules override
-auto mode and show the agent as *blocked*. Everyday commands (curl to local emulators and probe servers, `rm -rf` of
+auto mode and show the agent as *blocked*. WebSearch and WebFetch are allowed (the researcher reads docs and changelogs,
+builders look up APIs). Everyday commands (curl to local emulators and probe servers, `rm -rf` of
 scratch dirs, `chmod +x`, reading provisioning profiles) are left to the auto-mode classifier, not asked: they were
 ~80% of crew prompts and none was an irreversible or outside-the-repo action. `kill`/`pkill`/`killall` still ask:
  agents free ports with `scripts/freeport`, which stops only processes running in their own feature's worktree,

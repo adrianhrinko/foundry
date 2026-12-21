@@ -10,6 +10,8 @@
       "Bash(git show*)",
       "Bash(git add *)",
       "Bash(git commit *)",
+      "WebSearch",
+      "WebFetch",
       "Read(/{{FOUNDRY_HOME}}/**)",
       "Edit(/{{FOUNDRY_HOME}}/**)",
       "Write(/{{FOUNDRY_HOME}}/**)",

@@ -23,6 +23,7 @@ export function mergeDecision(f, policy, diff) {
   if (!wanted) return { auto: false, why: 'your review (merge policy)' };
   if (f.review?.status !== 'pass') return { auto: false, why: 'the agent review did not approve' };
   if (f.qa?.status !== 'pass') return { auto: false, why: 'checks did not pass' };
+  if (f.qa.base_red?.length) return { auto: false, why: `${f.qa.base_red.join(', ')} fail on the base branch too` };
   if (policy.autopilot) {
     if (!diff) return { auto: false, why: 'diff size unknown' };
     const hit = diff.files.find((p) => (policy.review_paths || []).map(globToRegExp).some((re) => re.test(p)));

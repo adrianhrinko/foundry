@@ -26,7 +26,7 @@
 // Global: --project NAME (default: main repo of cwd). FOUNDRY_HOME overrides ~/.foundry.
 import fs from 'node:fs';
 import path from 'node:path';
-import { fail, mainRepo, runMain } from './lib/common.mjs';
+import { fail, mainRepo, loadConfig, runMain } from './lib/common.mjs';
 import {
   FEATURE_STATES, TASK_STATES, FEATURE_KEYS, TASK_KEYS, boardFile, projectDir, featureDir, newBoard, newFeature, newTask,
   readBoard, writeBoard, withBoard, feature, task, assign, waves, writePlan, appendInbox, checkPlan,
@@ -173,8 +173,10 @@ runMain(() => {
     }
     case 'waves': return console.log(waves(feature(readBoard(project), sub)).map((w, i) => `wave ${i + 1}: ${w.join(' ')}`).join('\n'));
     case 'plan': {
-      const f = feature(readBoard(project), sub);
-      const { errors, warnings } = checkPlan(f);
+      const b = readBoard(project), f = feature(b, sub);
+      let limits = {};
+      try { limits = loadConfig(b.repo || mainRepo()).plan; } catch {} // no repo at hand: the default limits
+      const { errors, warnings } = checkPlan(f, limits);
       for (const w of warnings) process.stderr.write(`warning: ${w}\n`);
       if (errors.length) fail(`plan not written:\n${errors.map((e) => `  ${e}`).join('\n')}`);
       return console.log(writePlan(project, f));

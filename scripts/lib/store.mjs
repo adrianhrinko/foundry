@@ -50,7 +50,8 @@ export function checkContract(c) {
 
 // Plan-level checks (board plan): errors block writing the plan, warnings are printed.
 const LINT_ONLY = /\b(lint|eslint|prettier|format|fmt|typecheck|type-check|tsc|clippy|vet|ruff|black|flake8|mypy|biome|stylelint)\b/i;
-export function checkPlan(f) {
+// limits: [plan] max_tasks (a plan above it should be split into features).
+export function checkPlan(f, { max_tasks = 10 } = {}) {
   const errors = [], warnings = [];
   const tasks = Object.entries(f.tasks);
   for (const [id, t] of tasks) {
@@ -61,7 +62,7 @@ export function checkPlan(f) {
     const acc = t.contract.acceptance;
     if (acc.length && acc.every((a) => LINT_ONLY.test(a) && !/\btest/i.test(a))) warnings.push(`${id}: acceptance only lints/type-checks; nothing proves its criteria (add a test command)`);
   }
-  if (tasks.length > 10) warnings.push(`${tasks.length} tasks: consider splitting into features that merge on their own (board feature set <slug> after=…)`);
+  if (tasks.length > max_tasks) warnings.push(`${tasks.length} tasks, over this project's ${max_tasks} ([plan] max_tasks): split into features that merge on their own (board feature set <slug> after=…)`);
   return { errors, warnings };
 }
 

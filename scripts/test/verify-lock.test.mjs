@@ -185,3 +185,34 @@ test('[verify] artifacts: what the checks leave behind is kept, listed in the ev
   } finally { fs.writeFileSync(toml, orig); }
   assert.throws(() => normalizeConfig(parseToml('[verify]\nartifacts = "shots"\n')), /artifacts must be a list/);
 });
+
+test('a rerun keeps the last run\'s evidence in runs/history/', () => {
+  const runs = path.join(env.FOUNDRY_HOME, 'svc', 'features', 'v', 'runs');
+  const before = fs.readFileSync(path.join(runs, 'evidence.md'), 'utf8');
+  sh(`${S}/verify`, ['v'], wt());
+  const hist = fs.readdirSync(path.join(runs, 'history')).filter((n) => n.startsWith('verify-'));
+  assert.ok(hist.length >= 1);
+  assert.equal(fs.readFileSync(path.join(runs, 'history', hist.at(-1), 'evidence.md'), 'utf8'), before);
+});
+
+test('[verify] triage: a check that passes on a rerun is flaky, one that fails on the base too is base red; a real failure still fails', () => {
+  const toml = path.join(repo, '.foundry.toml');
+  const orig = fs.readFileSync(toml, 'utf8');
+  // flaky: fails the first time only (a marker outside the worktree) · basered: fails everywhere · ok
+  const mark = path.join(tmp, 'flaky-once');
+  const cfg = (extra) => `[checks]\nflaky = "test -f ${mark} || (touch ${mark}; exit 1)"\nbasered = "exit 2"\n${extra}[verify]\ntriage = true\n`;
+  try {
+    fs.writeFileSync(toml, cfg(''));
+    const r = sh(`${S}/verify`, ['v'], wt());
+    assert.equal(r.code, 0, r.out + r.err);
+    assert.match(r.out, /verify v: pass \(flaky ~ basered base✗\) · flaky: flaky · base red: basered/);
+    const ev = fs.readFileSync(path.join(env.FOUNDRY_HOME, 'svc', 'features', 'v', 'runs', 'evidence.md'), 'utf8');
+    assert.match(ev, /## triage[\s\S]*basered: on main → exit 2 \(fails there too/);
+    assert.ok(!fs.existsSync(path.join(env.FOUNDRY_WORKTREES, 'svc', 'foundry-verify-base-v')), 'base worktree removed');
+    // a check that passes on main but not here is the feature's
+    fs.writeFileSync(toml, cfg('mine = "test ! -f ok.txt"\n'));
+    const bad = sh(`${S}/verify`, ['v'], wt());
+    assert.equal(bad.code, 1);
+    assert.match(bad.out, /mine ✗/);
+  } finally { fs.writeFileSync(toml, orig); }
+});

@@ -85,6 +85,11 @@ runMain(() => {
     }
   }
   const R = [];
+  // [plan] limits: the size a feature may have in this project (learnings often say smaller than the defaults).
+  const budget = `size budget: ≤ ${cfg.plan.max_tasks} tasks${cfg.plan.max_lines ? `, ≤ ~${cfg.plan.max_lines} changed lines (code + tests)` : ''} per feature ([plan] in .foundry.toml)`;
+  // [skills] <role> = ["name", …]: the project's own skills this role loads before it starts.
+  const skills = cfg.skills?.[role] || [];
+  if (skills.length) L.push(`project skills: load ${skills.map((x) => `"${x}"`).join(', ')} with the Skill tool before you start (this project's own know-how for your role)`);
 
   if (role === 'builder') {
     L.push(`tasks: ${tasks.join(', ')}`);
@@ -108,6 +113,12 @@ runMain(() => {
       if (!opt.inputs) fail('fix needs --inputs');
       L.push('', 'Do: fix exactly the findings in these inputs, then commit:');
       for (const p of opt.inputs.split(',')) L.push(`- ${abs(p)}`);
+      // The task check looks at the task's own commits by name: a fix of one task is one of them.
+      if (opt.tasks && tasks.length === 1) L.push(`Commit message: "${slug} ${tasks[0]}: fix <what>" (the check finds the task's commits by that prefix).`);
+      // [models] builder_fix: from the 2nd fix round of the same thing, a stronger model does the fix (as a subagent).
+      const round = opt.tasks ? Math.max(0, ...tasks.map((id) => f.tasks[id]?.round || 0)) : f.round || 0;
+      if (cfg.models?.builder_fix && round >= 2) L.push('', `Fix round ${round}: earlier fixes didn't hold. Hand this fix to one subagent (Agent tool, model: "${cfg.models.builder_fix}")`,
+        'with the inputs, the contract and your hard rules; it finds the root cause first. Then review its diff yourself, run the acceptance commands and commit.');
       R.push(`when done: ${report((opt.report || `done ${slug} fix <sha>`).replace('<sha>', '<short-sha>'))}`);
     } else if (kind === 'sync') {
       L.push('', `Do: sync. git merge --no-edit ${base} (the local ${base === cfg.base_branch ? 'base branch' : `branch of ${f.stacked_on}, which this builds on`}; never rebase).`,
@@ -120,7 +131,8 @@ runMain(() => {
     const adr = path.join(fdir, 'adr.md');
     if (fs.existsSync(adr)) L.push(`adr: ${adr} (its invariants bind every contract)`);
     if (fs.existsSync(research)) L.push(`research: ${research}`);
-    L.push(`tasks: ${tasks.join(', ')}`, '', `output: ${out}`, '',
+    const refs = path.join(S, '..', 'references', 'review');
+    L.push(`tasks: ${tasks.join(', ')}`, budget, `security reference (for contracts at a trust boundary): ${path.join(refs, 'security.md')}`, '', `output: ${out}`, '',
       `Do: plan review (no code exists yet). Read the spec and every contract (${BOARD} task get ${slug} <task>); check them as`,
       'your "Plan review" instructions say. Read code only to confirm a contract\'s files or the pattern it follows.');
     R.push(`when done: ${report(`plan-reviewed ${slug}: <B> blockers, <S> should, <N> nits → ${out}`)}`);
@@ -132,7 +144,7 @@ runMain(() => {
     const want = cfg.review?.depth || 'auto';
     if (!['auto', 'basic', 'deep'].includes(want)) fail(`.foundry.toml: review.depth must be auto, basic or deep (got ${want})`);
     const depth = want === 'auto' ? (f.lane === 'quick' ? 'basic' : 'deep') : want;
-    L.push(`depth: ${depth}`);
+    L.push(`depth: ${depth}`, budget);
     if (depth === 'deep') {
       const refs = path.join(S, '..', 'references', 'review');
       L.push('references (read one only when the diff touches its area):', ...['security', 'performance', 'architecture'].map((r) => `- ${path.join(refs, `${r}.md`)}`));
@@ -142,7 +154,8 @@ runMain(() => {
   } else if (kind === 'plan') {
     L.push('', `Do: plan. Read the spec, write task contracts with ${BOARD} task add ${slug} <id> --title .. --contract '<json>'`,
       `(fields: criteria, files, acceptance, wiring, frozen, depends_on), then ${BOARD} plan ${slug}.`,
-      'Ask the human yourself (AskUserQuestion) about decisions the spec leaves open; record each with board decision.');
+      'Ask the human yourself (AskUserQuestion) about decisions the spec leaves open; record each with board decision.',
+      `${budget}. Over it: plan only the first feature and add the rest as backlog features that come after it (${BOARD} feature add …, feature set <slug> after=${slug}); say so in the report.`);
     if (f.lane === 'full') L.push(`Also write an ADR to ${path.join(fdir, 'adr.md')}.`);
     if (opt.revise) L.push('', `Revise: the plan reviewer's findings are in ${abs(opt.revise)}. Fix every critical and required one`,
       `(change contracts: ${path.join(S, 'edit')} ${slug} --write, edit the tasks.md it prints, then ${path.join(S, 'edit')} ${slug} --apply;`,
@@ -163,7 +176,10 @@ runMain(() => {
       'Sort each lesson into exactly one place:',
       `- a flaw in foundry itself (its contracts, checks, scripts or prompts; it would bite any project) → append one line to ${feedback}`,
       `- an open bug or known gap in this project → a backlog idea, not a learning: ${BOARD} feature add <slug> --title "…", then ${BOARD} note <slug> "<what, where, how to fix>" --from architect`,
-      `- something a script could check (lint rule, test, grep in [checks]) → a backlog idea titled "Add a check for …", the same way`,
+      `- something a script could check (lint rule, test, grep in [checks]) → a backlog idea titled "Add a check for …", the same way.`,
+      '  Mechanical rules ("every X must have Y", "never call Z", a required test per kind of change) are checks, not learnings,',
+      '  even when you also keep a short learning until the check exists. An existing learning that repeats (again in this feature)',
+      '  and could be checked by a script → that backlog idea too, and say "check pending: <idea slug>" in the entry.',
       `- guidance for planning, building or reviewing → ${learnings}, at most 3 new entries, each one line:`,
       '  `- [paths: glob, glob] **What**: … · **Why**: … · **Prevention**: …` with the repo paths it applies to (`src/auth/**`);',
       '  leave out the tag only when it applies everywhere. Merge with an existing entry instead of repeating it.',

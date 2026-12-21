@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
-import { parseToml } from '../lib/common.mjs';
+import { parseToml, normalizeConfig } from '../lib/common.mjs';
 
 const S = path.join(import.meta.dirname, '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'foundry-wt-'));
@@ -90,6 +90,40 @@ test('scope warning leaves out the files of the feature\'s other tasks', () => {
   assert.match(r.out, /PASS · warn: 1 file\(s\) outside scope/, 'only extra.txt, no other task lists it');
   const log = fs.readFileSync(path.join(env.FOUNDRY_HOME, 'app', 'features', 'fmt', 'runs', 'T3', 'check.log'), 'utf8');
   assert.match(log, /## outside scope \(warning\)\nextra\.txt\n/);
+});
+
+test('a task with its own commits is checked on those alone; later work only warns, [check] clean ignores it', () => {
+  const wt = sh(`${S}/worktree`, ['path', 'fmt']).out;
+  sh(`${S}/board`, ['task', 'add', 'fmt', 'T5', '--title', 'own', '--contract', JSON.stringify({ files: ['own.js'], acceptance: ['test -f own.js', '! test -f later.txt'], frozen: ['date.test.sh'] })]);
+  fs.writeFileSync(path.join(wt, 'own.js'), 'export const own = 1; // TODO tidy\n');
+  g(['add', '.'], wt); g(['commit', '-qm', 'fmt T5: own'], wt);
+  fs.writeFileSync(path.join(wt, 'own.js'), 'export const own = 1;\n');
+  g(['commit', '-qam', 'fmt T5: fix the stub'], wt);
+  const sha = g(['rev-parse', '--short', 'HEAD'], wt).trim();
+  // another task's work after it: not this task's scope, frozen or stubs
+  fs.writeFileSync(path.join(wt, 'date.test.sh'), 'true # TODO\n');
+  g(['commit', '-qam', 'fmt T6: other'], wt);
+  const pin = (s) => { const file = path.join(env.FOUNDRY_HOME, 'app', 'board.json'); const b = JSON.parse(fs.readFileSync(file, 'utf8')); b.features.fmt.tasks.T5.sha = s; fs.writeFileSync(file, JSON.stringify(b)); };
+  pin(sha);
+  const ok = sh(`${S}/check`, ['fmt', 'T5'], wt);
+  assert.equal(ok.code, 0, ok.out + ok.err);
+  assert.match(ok.out, /PASS · warn: later work in the worktree$|PASS · warn: later work in the worktree →/);
+  assert.doesNotMatch(ok.out, /outside scope|stub|frozen/);
+  const log = fs.readFileSync(path.join(env.FOUNDRY_HOME, 'app', 'features', 'fmt', 'runs', 'T5', 'check.log'), 'utf8');
+  assert.match(log, /own commits 2 · changed: own\.js\n/);
+
+  // uncommitted later work breaks the live acceptance run; a clean checkout of the task's commit doesn't see it
+  fs.writeFileSync(path.join(wt, 'later.txt'), 'x\n');
+  assert.match(sh(`${S}/check`, ['fmt', 'T5'], wt).out, /FAIL \(acceptance "! test -f later.txt"\)/);
+  const toml = path.join(repo, '.foundry.toml');
+  const before = fs.readFileSync(toml, 'utf8');
+  fs.writeFileSync(toml, `${before}[check]\nclean = true\n`);
+  const clean = sh(`${S}/check`, ['fmt', 'T5'], wt);
+  fs.writeFileSync(toml, before);
+  fs.rmSync(path.join(wt, 'later.txt'));
+  assert.equal(clean.code, 0, clean.out + clean.err);
+  assert.doesNotMatch(clean.out, /later work/);
+  assert.ok(!fs.existsSync(path.join(env.FOUNDRY_WORKTREES, 'app', 'foundry-check-fmt-T5')), 'the clean checkout is removed');
 });
 
 test('board works from a feature folder under ~/.foundry, outside any git repo', () => {
@@ -228,4 +262,43 @@ test('job --inbox: autopilot prep jobs report to the dispatcher and take the rec
   assert.doesNotMatch(sh(`${S}/job`, ['architect', 'plan', 'ap', '--inbox', '--dry']).out, /needs-research/, 'research only once');
   assert.match(sh(`${S}/job`, ['researcher', 'research', 'ap', '--inbox', '--dry']).out, /skip it and list it in research\.md/);
   assert.doesNotMatch(sh(`${S}/job`, ['reviewer', 'plan-review', 'ap', '--inbox', '--dry']).out, /autopilot/, 'the critic never asks anyway');
+});
+
+test('jobs carry [plan] size budget, [skills] per role, the plan critic\'s security reference and [models] builder_fix', () => {
+  const toml = path.join(repo, '.foundry.toml');
+  const before = fs.readFileSync(toml, 'utf8');
+  fs.writeFileSync(toml, `${before}[plan]\nmax_tasks = 5\nmax_lines = 800\n[skills]\nbuilder = ["supabase", "expo"]\n[models]\nbuilder_fix = "opus"\n`);
+  try {
+    const plan = sh(`${S}/job`, ['architect', 'plan', 'ap', '--dry']).out;
+    assert.match(plan, /size budget: ≤ 5 tasks, ≤ ~800 changed lines \(code \+ tests\) per feature/);
+    assert.doesNotMatch(plan, /project skills/, 'skills are per role');
+    const critic = sh(`${S}/job`, ['reviewer', 'plan-review', 'ap', '--dry']).out;
+    assert.match(critic, /size budget: ≤ 5 tasks/);
+    assert.match(critic, /security reference \(for contracts at a trust boundary\): \S+references\/review\/security\.md/);
+    const file = path.join(env.FOUNDRY_HOME, 'app', 'board.json');
+    const b = JSON.parse(fs.readFileSync(file, 'utf8'));
+    b.features.fmt.tasks.T1.round = 1; fs.writeFileSync(file, JSON.stringify(b));
+    const fix1 = sh(`${S}/job`, ['builder', 'fix', 'fmt', '--agent', 'builder-1', '--tasks', 'T1', '--inputs', 'runs/T1/check.log', '--dry']).out;
+    assert.match(fix1, /project skills: load "supabase", "expo" with the Skill tool/);
+    assert.match(fix1, /Commit message: "fmt T1: fix <what>"/);
+    assert.doesNotMatch(fix1, /subagent \(Agent tool, model/, 'round 1: the builder fixes it itself');
+    b.features.fmt.tasks.T1.round = 2; fs.writeFileSync(file, JSON.stringify(b));
+    const fix2 = sh(`${S}/job`, ['builder', 'fix', 'fmt', '--agent', 'builder-1', '--tasks', 'T1', '--inputs', 'runs/T1/check.log', '--dry']).out;
+    assert.match(fix2, /Fix round 2: .*subagent \(Agent tool, model: "opus"\)/);
+    assert.throws(() => normalizeConfig(parseToml('[skills]\nqa = ["x"]\n')), /roles are builder/);
+    assert.throws(() => normalizeConfig(parseToml('[plan]\nmax_tasks = "5"\n')), /max_tasks must be a whole number/);
+  } finally { fs.writeFileSync(toml, before); }
+});
+
+test('board plan warns above [plan] max_tasks', () => {
+  const toml = path.join(repo, '.foundry.toml');
+  const before = fs.readFileSync(toml, 'utf8');
+  fs.writeFileSync(toml, `${before}[plan]\nmax_tasks = 2\n`);
+  try {
+    sh(`${S}/board`, ['feature', 'add', 'big', '--title', 'Big']);
+    for (const id of ['T1', 'T2', 'T3']) sh(`${S}/board`, ['task', 'add', 'big', id, '--title', id, '--contract', JSON.stringify({ files: [`${id}.js`], acceptance: ['npm test'] })]);
+    const r = sh(`${S}/board`, ['plan', 'big']);
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.err, /3 tasks, over this project's 2 \(\[plan\] max_tasks\)/);
+  } finally { fs.writeFileSync(toml, before); }
 });

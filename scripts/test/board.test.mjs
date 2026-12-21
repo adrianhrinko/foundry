@@ -183,6 +183,6 @@ test('plan: warnings only (lint-only acceptance, > 10 tasks) still write the pla
   const p = run('plan', 'big');
   assert.equal(p.code, 0);
   assert.match(p.err, /T1: acceptance only lints/);
-  assert.match(p.err, /11 tasks: consider splitting/);
+  assert.match(p.err, /11 tasks, over this project's 10 \(\[plan\] max_tasks\): split into features/);
   assert.ok(p.out.endsWith('plan.md'));
 });

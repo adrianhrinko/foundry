@@ -35,35 +35,56 @@ export function findArtifacts(dir, globs) {
   return [...found].slice(0, MAX_ARTIFACTS);
 }
 
+// One check in dir, under the [lock] when it is listed there: { code (0 | exit | signal | 'timeout' | 'lock timeout'), secs, out }.
+export async function runCheck({ cfg, project, dir, name, cmd, what, env = {} }) {
+  const timeout = (cfg.check_timeout_minutes || 30) * 60 * 1000;
+  const locked = cfg.lock.checks.includes(name);
+  if (locked) {
+    const ok = await waitLock(cfg.lock.name, { project, what: `${what} ${name}` }, {
+      timeoutMs: timeout,
+      onWait: (h) => process.stderr.write(`${what}: waiting for lock "${cfg.lock.name}" held by ${h?.project ?? '?'} (${h?.what ?? '?'})\n`),
+    });
+    if (!ok) return { code: 'lock timeout', secs: 0, out: `lock "${cfg.lock.name}" stayed busy` };
+  }
+  const t0 = Date.now();
+  const r = spawnSync(cmd, { cwd: dir, shell: true, encoding: 'utf8', timeout, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, CI: '1', ...env } });
+  if (locked) unlock(cfg.lock.name);
+  return { code: r.error?.code === 'ETIMEDOUT' ? 'timeout' : r.status ?? r.signal, secs: Math.round((Date.now() - t0) / 1000), out: `${r.stdout || ''}${r.stderr || ''}` };
+}
+
+// A rerun must not erase why the last run failed: the previous evidence and logs move to history/<kind>-<time>/
+// next to the evidence (the newest KEEP per kind are kept).
+const KEEP = 20;
+export function archive(evidence, logDir) {
+  if (!fs.existsSync(evidence)) return null;
+  const kind = path.basename(logDir);
+  const hist = path.join(path.dirname(evidence), 'history');
+  const dest = path.join(hist, `${kind}-${fs.statSync(evidence).mtime.toISOString().replace(/[:.]/g, '-')}`);
+  fs.mkdirSync(dest, { recursive: true });
+  fs.copyFileSync(evidence, path.join(dest, path.basename(evidence)));
+  if (fs.existsSync(logDir)) for (const n of fs.readdirSync(logDir).filter((x) => x.endsWith('.log'))) fs.copyFileSync(path.join(logDir, n), path.join(dest, n));
+  const old = fs.readdirSync(hist).filter((n) => n.startsWith(`${kind}-`)).sort();
+  for (const n of old.slice(0, Math.max(0, old.length - KEEP))) fs.rmSync(path.join(hist, n), { recursive: true, force: true });
+  return dest;
+}
+
 // onCheck({name}) before each check and onCheck({name, code, secs}) after it (scripts/merge shows its progress with it).
 export async function runChecks({ cfg, project, dir, evidence, logDir, title, what, artifacts, env = {}, onCheck = () => {} }) {
   const checks = Object.entries(cfg.checks);
+  archive(evidence, logDir);
   fs.mkdirSync(logDir, { recursive: true });
-  const timeout = (cfg.check_timeout_minutes || 30) * 60 * 1000;
   const head = git(['rev-parse', '--short', 'HEAD'], dir);
   const dirty = git(['status', '--porcelain'], dir);
 
   const rows = [], failures = [];
   for (const [name, cmd] of checks) {
     onCheck({ name });
-    const locked = cfg.lock.checks.includes(name);
-    if (locked) {
-      const ok = await waitLock(cfg.lock.name, { project, what: `${what} ${name}` }, {
-        timeoutMs: timeout,
-        onWait: (h) => process.stderr.write(`${what}: waiting for lock "${cfg.lock.name}" held by ${h?.project ?? '?'} (${h?.what ?? '?'})\n`),
-      });
-      if (!ok) { rows.push([name, cmd, 'lock timeout', '-']); failures.push([name, cmd, `lock "${cfg.lock.name}" stayed busy`]); onCheck({ name, code: 'lock timeout', secs: 0 }); continue; }
-    }
-    const t0 = Date.now();
-    const r = spawnSync(cmd, { cwd: dir, shell: true, encoding: 'utf8', timeout, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, CI: '1', ...env } });
-    if (locked) unlock(cfg.lock.name);
-    const secs = Math.round((Date.now() - t0) / 1000);
-    const out = `${r.stdout || ''}${r.stderr || ''}`;
-    fs.writeFileSync(path.join(logDir, `${name}.log`), out);
-    const code = r.error?.code === 'ETIMEDOUT' ? 'timeout' : r.status ?? r.signal;
-    rows.push([name, cmd, code, `${secs}s`]);
-    onCheck({ name, code, secs });
-    if (code !== 0) failures.push([name, cmd, out.split('\n').filter((l) => l.trim()).slice(-60).join('\n')]);
+    const r = await runCheck({ cfg, project, dir, name, cmd, what, env });
+    if (r.code === 'lock timeout') { rows.push([name, cmd, 'lock timeout', '-']); failures.push([name, cmd, r.out]); onCheck({ name, code: r.code, secs: 0 }); continue; }
+    fs.writeFileSync(path.join(logDir, `${name}.log`), r.out);
+    rows.push([name, cmd, r.code, `${r.secs}s`]);
+    onCheck({ name, code: r.code, secs: r.secs });
+    if (r.code !== 0) failures.push([name, cmd, r.out.split('\n').filter((l) => l.trim()).slice(-60).join('\n')]);
   }
 
   const result = failures.length ? 'fail' : 'pass';

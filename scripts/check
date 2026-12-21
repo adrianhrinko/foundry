@@ -1,14 +1,17 @@
 #!/usr/bin/env node
-// Run a task's contract checks in the feature worktree. The builder never self-certifies; the lead runs this.
+// Run a task's contract checks. The builder never self-certifies; the dispatcher runs this after a `done` report.
 //   check <slug> <task>
-// Checks (all against merge-base with base_branch, committed changes only):
-//   acceptance  each contract.acceptance command exits 0 (if one contains a [lock] acceptance fragment, all of them run
-//               under the machine-wide lock [lock].name, so they wait for other emulator tests or your app instead of failing)
-//   stubs       no added TODO/FIXME/XXX/"not implemented" lines
+// The task's own changes are its commits ("<slug> <task>: …", up to the sha it reported); without such commits, the
+// whole branch since its merge-base with the base branch (as before). Checks:
+//   acceptance  each contract.acceptance command exits 0, in the live worktree, or with [check] clean = true in a
+//               throwaway checkout of the task's commit (worktree_setup first), so later work can't change the result
+//               (if one contains a [lock] acceptance fragment, all of them run under the machine-wide lock [lock].name)
+//   stubs       no TODO/FIXME/XXX/"not implemented" lines added by its changes and still there at its commit
 //   frozen      no changes to contract.frozen paths (tests the builder must not weaken)
-//   wiring      each contract.wiring symbol appears in a file outside the ones that define it
-//   scope       changes outside contract.files (and the feature's other tasks' files) are listed (warning only)
-//   clean       uncommitted changes are listed (warning only)
+//   wiring      each contract.wiring symbol appears (at its commit) in a file outside the ones that define it
+//   scope       changes outside contract.files are listed (warning only; on the whole-branch fallback, the feature's
+//               other tasks' files don't count)
+//   later work  acceptance ran on a live worktree with commits or edits after the task's own (warning only)
 // Writes <feature>/runs/<task>/check.log, prints one summary line, exits 1 on failure.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,6 +19,7 @@ import { spawnSync } from 'node:child_process';
 import { fail, git, mainRepo, loadBoard, loadConfig, foundryHome, runMain, slotEnv } from './lib/common.mjs';
 import { baseOf } from './lib/store.mjs';
 import { waitLock, unlock, release, resetOnHandover } from './lib/lock.mjs';
+import { withScratchTree } from './lib/scratchtree.mjs';
 
 const STUB = /\b(TODO|FIXME|XXX)\b|not implemented|NotImplementedError|unimplemented!\(|todo!\(/i;
 
@@ -33,68 +37,97 @@ runMain(async () => {
 
   const log = [], fails = [], warns = [];
   const section = (title, body) => log.push(`## ${title}\n${body}\n`);
+  const env = { ...process.env, ...slotEnv(cfg, f.slot) };
+  let sha;
+  try { sha = git(['rev-parse', '--verify', `${t.sha || 'HEAD'}^{commit}`], wt); } catch { fail(`${slug} ${id}: commit ${t.sha} not found in ${wt}`); }
 
-  // One command needing the lock takes it for the whole acceptance run, so a stop → start → test sequence
-  // isn't interleaved with another check, a builder's `locked` command or your app.
-  const locked = (c.acceptance || []).some((cmd) => cfg.lock.acceptance.some((frag) => cmd.includes(frag)));
-  let waited = '', lockFail = false;
-  // The builder's own hold (`stack take`) on the stack lets this check through; the check ends that task's hold.
-  const key = `${project}/${slug}`;
-  if (locked) {
-    lockFail = !(await waitLock(cfg.lock.name, { project, what: `check ${slug} ${id}`, hold: key }, {
-      timeoutMs: (cfg.check_timeout_minutes || 30) * 60 * 1000,
-      onWait: (h) => { waited = `waited for lock "${cfg.lock.name}" held by ${h?.hold || h?.project || '?'} (${h?.what ?? '?'})\n`; },
-    }));
-    if (lockFail) { section('acceptance → lock timeout', waited); fails.push(`lock "${cfg.lock.name}" stayed busy`); }
-    const r = lockFail ? null : resetOnHandover(cfg, key, wt, { ...process.env, ...slotEnv(cfg, f.slot) });
-    if (r) section(`stack reset (it was another feature's): ${cfg.lock.reset} → exit ${r.code}`, r.out);
-    if (r?.code) { lockFail = true; fails.push(`[lock] reset failed`); }
+  // The task's own commits: "<slug> <task>: …" (build and fix), between the merge-base and the reported sha.
+  const OWN = ['--', '.', ':(exclude)docs/foundry'];
+  const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const own = git(['log', '--format=%H', '-E', `--grep=^${esc(slug)} ${esc(id)}:`, `${base}..${sha}`], wt).split('\n').filter(Boolean);
+  const lines = (args) => git(args, wt).split('\n');
+  const diffs = own.length ? own.map((c) => ['show', '--format=', c]) : [['diff', `${base}..${sha}`]];
+  const changed = [...new Set(diffs.flatMap((d) => lines([...d, '--name-only', ...OWN]).filter(Boolean)))];
+  if (!own.length) section('scope', `no commits named "${slug} ${id}: …"; checked every change on the branch since ${base.slice(0, 8)}`);
+
+  // Acceptance: in the live worktree, or ([check] clean) in a checkout of exactly this commit.
+  async function acceptance(dir) {
+    // One command needing the lock takes it for the whole acceptance run, so a stop → start → test sequence
+    // isn't interleaved with another check, a builder's `locked` command or your app.
+    const locked = (c.acceptance || []).some((cmd) => cfg.lock.acceptance.some((frag) => cmd.includes(frag)));
+    let waited = '', lockFail = false;
+    // The builder's own hold (`stack take`) on the stack lets this check through; the check ends that task's hold.
+    const key = `${project}/${slug}`;
+    if (locked) {
+      lockFail = !(await waitLock(cfg.lock.name, { project, what: `check ${slug} ${id}`, hold: key }, {
+        timeoutMs: (cfg.check_timeout_minutes || 30) * 60 * 1000,
+        onWait: (h) => { waited = `waited for lock "${cfg.lock.name}" held by ${h?.hold || h?.project || '?'} (${h?.what ?? '?'})\n`; },
+      }));
+      if (lockFail) { section('acceptance → lock timeout', waited); fails.push(`lock "${cfg.lock.name}" stayed busy`); }
+      // Always from the feature's own worktree: a stack started from a throwaway checkout would mount deleted files.
+      const r = lockFail ? null : resetOnHandover(cfg, key, wt, env);
+      if (r) section(`stack reset (it was another feature's): ${cfg.lock.reset} → exit ${r.code}`, r.out);
+      if (r?.code) { lockFail = true; fails.push(`[lock] reset failed`); }
+    }
+    for (const cmd of lockFail ? [] : c.acceptance || []) {
+      const r = spawnSync(cmd, { cwd: dir, shell: true, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env });
+      const out = `${waited}${r.stdout || ''}${r.stderr || ''}`.split('\n').slice(-80).join('\n');
+      waited = '';
+      section(`acceptance: ${cmd} → exit ${r.status}`, out);
+      if (r.status !== 0) fails.push(`acceptance "${cmd}"`);
+    }
+    if (locked) unlock(cfg.lock.name);
   }
-  for (const cmd of lockFail ? [] : c.acceptance || []) {
-    const r = spawnSync(cmd, { cwd: wt, shell: true, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, ...slotEnv(cfg, f.slot) } });
-    const out = `${waited}${r.stdout || ''}${r.stderr || ''}`.split('\n').slice(-80).join('\n');
-    waited = '';
-    section(`acceptance: ${cmd} → exit ${r.status}`, out);
-    if (r.status !== 0) fails.push(`acceptance "${cmd}"`);
+  if ((c.acceptance || []).length && cfg.check.clean) {
+    const s = await withScratchTree({ repo, project, name: `check-${slug}-${id}`, ref: sha, setup: cfg.worktree_setup, env: slotEnv(cfg, f.slot) }, acceptance);
+    if (s.error) { section('acceptance → clean checkout failed', s.error); fails.push('clean checkout failed'); }
+    else section('acceptance ran in', `a clean checkout of ${sha.slice(0, 8)} ([check] clean)`);
+  } else {
+    await acceptance(wt);
+    const later = git(['rev-list', '--count', `${sha}..HEAD`], wt), dirty = git(['status', '--porcelain'], wt);
+    if (later !== '0' || dirty) {
+      warns.push('later work in the worktree');
+      section('later work (warning)', `acceptance ran on the live worktree, which has ${later} commit(s) after ${sha.slice(0, 8)}${dirty ? ` and uncommitted changes:\n${dirty}` : ''}\n([check] clean = true runs it on the task's commit alone)`);
+    }
   }
-  if (locked) unlock(cfg.lock.name);
-  if (cfg.lock.name) release(cfg.lock.name, key, id);
+  if (cfg.lock.name) release(cfg.lock.name, `${project}/${slug}`, id);
   if (!(c.acceptance || []).length) warns.push('no acceptance commands');
 
-  const OWN = ['--', '.', ':(exclude)docs/foundry'];
-  const changed = git(['diff', '--name-only', `${base}..HEAD`, ...OWN], wt).split('\n').filter(Boolean);
+  // Stub lines its changes added that are still in the file at its commit (a later fix may have removed them).
   const stubs = [];
   let file = null;
-  for (const line of git(['diff', '-U0', `${base}..HEAD`, ...OWN], wt).split('\n')) {
+  const at = {};
+  const still = (p, text) => { try { at[p] ??= git(['show', `${sha}:${p}`], wt); } catch { at[p] = ''; } return at[p].includes(text); };
+  for (const line of diffs.flatMap((d) => lines([...d, '-U0', ...OWN]))) {
     if (line.startsWith('+++ ')) file = line.slice(6);
-    else if (line.startsWith('+') && STUB.test(line)) stubs.push(`${file}: ${line.slice(1).trim()}`);
+    else if (line.startsWith('+') && STUB.test(line) && still(file, line.slice(1).trim())) stubs.push(`${file}: ${line.slice(1).trim()}`);
   }
-  if (stubs.length) { fails.push(`${stubs.length} stub line(s)`); section('stubs', stubs.join('\n')); }
+  const uniq = [...new Set(stubs)];
+  if (uniq.length) { fails.push(`${uniq.length} stub line(s)`); section('stubs', uniq.join('\n')); }
 
   const frozen = changed.filter((p) => (c.frozen || []).some((fz) => p === fz || p.startsWith(fz.replace(/\/?$/, '/'))));
   if (frozen.length) { fails.push(`frozen paths changed`); section('frozen paths changed', frozen.join('\n')); }
 
   for (const sym of c.wiring || []) {
-    const r = spawnSync('git', ['grep', '-l', '-w', '-F', sym], { cwd: wt, encoding: 'utf8' });
-    const hits = (r.stdout || '').split('\n').filter(Boolean);
+    const r = spawnSync('git', ['grep', '-l', '-w', '-F', sym, sha], { cwd: wt, encoding: 'utf8' });
+    const hits = (r.stdout || '').split('\n').filter(Boolean).map((h) => h.slice(h.indexOf(':') + 1));
     if (hits.length < 2) { fails.push(`"${sym}" not wired`); section(`wiring: ${sym}`, `found only in: ${hits.join(', ') || 'nowhere'}`); }
   }
 
   if ((c.files || []).length) {
-    // Other tasks of this feature share the branch: their files aren't this task's scope breach.
-    const mine = [...c.files, ...Object.entries(f.tasks).filter(([k]) => k !== id).flatMap(([, o]) => o.contract?.files || [])];
+    // On the whole-branch fallback, other tasks of this feature share the diff: their files aren't this task's breach.
+    const others = own.length ? [] : Object.entries(f.tasks).filter(([k]) => k !== id).flatMap(([, o]) => o.contract?.files || []);
+    const mine = [...c.files, ...others];
     const outside = changed.filter((p) => !mine.some((s) => p === s || p.startsWith(s.replace(/\/?$/, '/'))));
     if (outside.length) { warns.push(`${outside.length} file(s) outside scope`); section('outside scope (warning)', outside.join('\n')); }
   }
-  const dirty = git(['status', '--porcelain'], wt);
-  if (dirty) { warns.push('uncommitted changes'); section('uncommitted (warning)', dirty); }
   if (!changed.length) fails.push('no committed changes');
 
   const summary = `check ${slug}/${id}: ${fails.length ? `FAIL (${fails.join(', ')})` : 'PASS'}${warns.length ? ` · warn: ${warns.join(', ')}` : ''}`;
   const dir = path.join(foundryHome(), project, 'features', slug, 'runs', id);
   fs.mkdirSync(dir, { recursive: true });
   const logFile = path.join(dir, 'check.log');
-  fs.writeFileSync(logFile, `${summary}\nbase ${base} · changed: ${changed.join(', ') || '-'}\n\n${log.join('\n')}`);
+  fs.writeFileSync(logFile, `${summary}\nbase ${base} · commit ${sha.slice(0, 8)}${own.length ? ` · own commits ${own.length}` : ''} · changed: ${changed.join(', ') || '-'}\n\n${log.join('\n')}`);
   console.log(`${summary} → ${logFile}`);
   if (fails.length) process.exitCode = 1;
 });
