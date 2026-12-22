@@ -1,0 +1,28 @@
+# Codex crew command rules, rendered to ~/.foundry/<project>/codex-home/rules/default.rules (lib/agents.mjs).
+# The Codex side of settings/crew.json: its "ask" list → "prompt" (the human decides; Herdr shows the agent blocked).
+# Everything else runs in the sandbox without asking (config.toml); under a permission profile an "allow" rule
+# doesn't take a command out of it, so there are none.
+# Check one: codex execpolicy check -r <this file> -- <command…>
+prefix_rule(pattern=["sudo"], decision="prompt")
+prefix_rule(pattern=["git", "push"], decision="prompt")
+prefix_rule(pattern=["git", "reset", "--hard"], decision="prompt")
+prefix_rule(pattern=["git", "clean"], decision="prompt")
+prefix_rule(pattern=["git", "checkout", "--"], decision="prompt")
+prefix_rule(pattern=["git", "restore"], decision="prompt")
+prefix_rule(pattern=["git", "branch", ["-D", "-d"]], decision="prompt")
+prefix_rule(pattern=["git", "rebase"], decision="prompt")
+prefix_rule(pattern=["git", "tag"], decision="prompt")
+prefix_rule(pattern=["git", "filter-branch"], decision="prompt")
+prefix_rule(pattern=["git", "config", "--global"], decision="prompt")
+prefix_rule(pattern=["gh", "pr", ["merge", "close"]], decision="prompt")
+prefix_rule(pattern=["gh", ["release", "repo", "api", "secret", "auth"]], decision="prompt")
+prefix_rule(pattern=["{{PLUGIN_ROOT}}/scripts/deploy"], decision="prompt")
+prefix_rule(pattern=["{{PLUGIN_ROOT}}/scripts/deploy-run"], decision="prompt")
+prefix_rule(pattern=["firebase", ["deploy", "use"]], decision="prompt")
+prefix_rule(pattern=[["npm", "pnpm"], "publish"], decision="prompt")
+prefix_rule(pattern=["npm", "install", "-g"], decision="prompt")
+prefix_rule(pattern=["pnpm", "add", "-g"], decision="prompt")
+prefix_rule(pattern=[["brew", "ssh", "scp", "rsync", "chown", "launchctl", "crontab", "security", "kill", "pkill", "killall", "herdr-app"]], decision="prompt")
+prefix_rule(pattern=["chmod", "-R"], decision="prompt")
+prefix_rule(pattern=["defaults", "write"], decision="prompt")
+prefix_rule(pattern=["hc", ["kill", "rm", "server"]], decision="prompt")

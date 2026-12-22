@@ -285,6 +285,9 @@ test('jobs carry [plan] size budget, [skills] per role, the plan critic\'s secur
     b.features.fmt.tasks.T1.round = 2; fs.writeFileSync(file, JSON.stringify(b));
     const fix2 = sh(`${S}/job`, ['builder', 'fix', 'fmt', '--agent', 'builder-1', '--tasks', 'T1', '--inputs', 'runs/T1/check.log', '--dry']).out;
     assert.match(fix2, /Fix round 2: .*subagent \(Agent tool, model: "opus"\)/);
+    fs.appendFileSync(toml, '[vendors]\nbuilder = "codex"\n');
+    const fix2codex = sh(`${S}/job`, ['builder', 'fix', 'fmt', '--agent', 'builder-1', '--tasks', 'T1', '--inputs', 'runs/T1/check.log', '--dry']).out;
+    assert.doesNotMatch(fix2codex, /Agent tool/, 'a Codex builder has no Claude subagent to hand it to');
     assert.throws(() => normalizeConfig(parseToml('[skills]\nqa = ["x"]\n')), /roles are builder/);
     assert.throws(() => normalizeConfig(parseToml('[plan]\nmax_tasks = "5"\n')), /max_tasks must be a whole number/);
   } finally { fs.writeFileSync(toml, before); }

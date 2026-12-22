@@ -1,9 +1,12 @@
 // Effort per feature: time from the dispatcher's job windows, tokens from Claude Code's own session
 // transcripts (~/.claude/projects/<cwd as dashes>/<session>.jsonl, plus <session>/subagents/*.jsonl).
 // Crew sessions are recognised by their first line ({"agentSetting":"fy:<role>"} (older: "foundry:<role>")). Local files only.
+// Codex crew agents ([vendors]): ~/.foundry/<project>/codex-home/sessions/**/rollout-*.jsonl, by session_meta.cwd and
+// the role line of their instructions ("You are the **reviewer** in a foundry crew").
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { foundryHome } from './common.mjs';
 
 const projectsDir = () => process.env.CLAUDE_PROJECTS_DIR || path.join(os.homedir(), '.claude', 'projects');
 export const transcriptDir = (cwd) => path.join(projectsDir(), cwd.replace(/[^A-Za-z0-9]/g, '-'));
@@ -35,6 +38,31 @@ function messages(files) {
   return [...seen.values()];
 }
 
+// Codex sessions of a project: { cwd, role, msgs: [{ at, u }] }, usage in Claude's shape (Codex counts cached input
+// inside input_tokens; Claude doesn't).
+function codexSessions(project) {
+  const dir = path.join(foundryHome(), project, 'codex-home', 'sessions');
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir, { recursive: true }).filter((f) => /rollout-.*\.jsonl$/.test(f)).map((f) => {
+    let cwd = null, role = null; const msgs = [];
+    for (const line of fs.readFileSync(path.join(dir, f), 'utf8').split('\n')) {
+      if (!role) role = line.match(/You are (?:a|an|the) \*\*(builder|reviewer|architect|researcher)\*\* in a foundry crew/)?.[1] || null;
+      if (!line.includes('"session_meta"') && !line.includes('"token_usage_record"')) continue;
+      let e; try { e = JSON.parse(line); } catch { continue; }
+      if (e.type === 'session_meta') cwd = e.payload?.cwd || null;
+      const u = e.type === 'token_usage_record' && e.payload?.usage;
+      if (u && e.timestamp) msgs.push({ at: e.timestamp, u: { input_tokens: (u.input_tokens || 0) - (u.cached_input_tokens || 0), output_tokens: u.output_tokens || 0, cache_creation_input_tokens: u.cache_write_input_tokens || 0, cache_read_input_tokens: u.cached_input_tokens || 0 } });
+    }
+    return { cwd, role, msgs };
+  }).filter((x) => x.role && x.cwd);
+}
+
+// Crew sessions run in cwd, either CLI: [{ role, msgs }].
+const crewSessions = (project, cwd) => [
+  ...sessions(transcriptDir(cwd)).map((s) => ({ role: s.role, msgs: messages(s.files) })),
+  ...codexSessions(project).filter((s) => s.cwd === cwd),
+];
+
 const add = (t, u) => {
   t.input += u.input_tokens || 0; t.output += u.output_tokens || 0;
   t.cache_write += u.cache_creation_input_tokens || 0; t.cache_read += u.cache_read_input_tokens || 0;
@@ -49,13 +77,14 @@ export function effort(repo, f) {
   const windows = (f.jobs || []).filter((j) => j.sent);
   const roleOf = (agent) => agent.replace(/-.*$/, '');
   const inWindow = (role, at) => windows.some((j) => roleOf(j.agent) === role && at >= j.sent && at <= (j.done || '9999'));
+  const project = path.basename(repo);
   if (f.worktree) {
-    for (const s of sessions(transcriptDir(f.worktree))) {
-      for (const m of messages(s.files)) add(tokens[s.role] ||= zero(), m.u);
+    for (const s of crewSessions(project, f.worktree)) {
+      for (const m of s.msgs) add(tokens[s.role] ||= zero(), m.u);
     }
   }
-  for (const s of sessions(transcriptDir(repo)).filter((x) => ['architect', 'reviewer'].includes(x.role))) {
-    for (const m of messages(s.files)) if (inWindow(s.role, m.at)) add(tokens[s.role] ||= zero(), m.u);
+  for (const s of crewSessions(project, repo).filter((x) => ['architect', 'reviewer'].includes(x.role))) {
+    for (const m of s.msgs) if (inWindow(s.role, m.at)) add(tokens[s.role] ||= zero(), m.u);
   }
   const agent_ms = {};
   for (const j of windows) {

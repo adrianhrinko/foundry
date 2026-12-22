@@ -102,6 +102,9 @@ export function loadConfig(repo) {
 //   [skills]  builder = ["…"], reviewer, architect, researcher: project skills each role loads before it starts (job files)
 //   [models]  <role> = "opus"   a role's model · builder_fix = "opus": from fix round 2 the builder hands the fix to a
 //             subagent on that model
+//   [vendors] <role> = "claude" (default) | "codex"   which agent CLI runs a crew role ([models] goes to that CLI)
+//   [codex]   writable = ["~/.gradle", …]   more folders a Codex crew agent may write (its sandbox: worktrees,
+//             foundry's folder, tmp and ~/.cache)
 //   [autopilot] on = false   true: an approved spec goes on by itself: research when the architect asks for it,
 //             plan, plan critic (stands in for your approval), Ready, start, merge once review and checks pass
 //             (only [merge] review_paths still wait for you). Agents take their recommended option instead of
@@ -194,6 +197,14 @@ export function normalizeConfig(raw) {
     if (!['builder', 'reviewer', 'architect', 'researcher'].includes(k)) fail(`.foundry.toml: [skills] ${k}: roles are builder, reviewer, architect, researcher`);
     if (!(Array.isArray(v) && v.every((x) => typeof x === 'string' && x.trim()))) fail(`.foundry.toml: [skills] ${k} must be a list of skill names`);
   }
+  // [vendors]: per role, the agent CLI that runs it (lib/agents.mjs). [codex] writable: extra sandbox folders.
+  cfg.vendors = { ...(raw.vendors || {}) };
+  for (const [k, v] of Object.entries(cfg.vendors)) {
+    if (!['builder', 'reviewer', 'architect', 'researcher'].includes(k)) fail(`.foundry.toml: [vendors] ${k}: roles are builder, reviewer, architect, researcher`);
+    if (!['claude', 'codex'].includes(v)) fail(`.foundry.toml: [vendors] ${k} must be "claude" or "codex"`);
+  }
+  cfg.codex = { writable: [], ...(raw.codex || {}) };
+  if (!(Array.isArray(cfg.codex.writable) && cfg.codex.writable.every((x) => typeof x === 'string' && /^(\/|~\/)/.test(x)))) fail('.foundry.toml: [codex] writable must be a list of absolute or ~/ paths');
   // [autopilot]: off by default; approved specs go on to Ready and start by themselves (lib/rules.mjs).
   cfg.autopilot = { on: raw.autopilot?.on ?? false }; // an old `until` key is ignored: autopilot always goes on to merged
   if (typeof cfg.autopilot.on !== 'boolean') fail('.foundry.toml: [autopilot] on must be true or false');

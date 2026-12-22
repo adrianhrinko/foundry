@@ -1,0 +1,37 @@
+# Codex crew config, rendered per project to ~/.foundry/<project>/codex-home/config.toml (lib/agents.mjs).
+# The Codex side of settings/crew.json: the sandbox writes only the feature worktrees, foundry's folder, tmp and
+# caches, and the main repo's .git (a worktree's commits, index and refs live there; Codex keeps .git read-only
+# unless named); the main checkout's files are read-only; secrets are unreadable. Not mirrored: crew.json's "ask before editing"
+# workflows and rules files (Codex globs only deny, so they'd be unreadable too); [merge] review_paths still holds
+# such changes for you. Commands: rules/default.rules (from settings/crew-codex.rules).
+approval_policy = "on-request"
+default_permissions = "crew"
+web_search = "live"
+
+[permissions.crew.filesystem]
+"/" = "read"
+"{{WORKTREES}}" = "write"
+"{{FOUNDRY_HOME}}" = "write"
+"{{REPO}}/.git" = "write"
+":tmpdir" = "write"
+":slash_tmp" = "write"
+"~/.cache" = "write"
+{{WRITABLE}}
+"{{REPO}}/**/.env*" = "none"
+"{{WORKTREES}}/**/.env*" = "none"
+"{{REPO}}/**/*credentials*" = "none"
+"{{WORKTREES}}/**/*credentials*" = "none"
+"{{REPO}}/**/*serviceAccount*" = "none"
+"{{WORKTREES}}/**/*serviceAccount*" = "none"
+"~/.ssh" = "none"
+"~/.aws" = "none"
+"~/.config/gh" = "none"
+
+[permissions.crew.network]
+enabled = true
+
+[projects."{{REPO}}"]
+trust_level = "trusted"
+
+[projects."{{WORKTREES}}"]
+trust_level = "trusted"

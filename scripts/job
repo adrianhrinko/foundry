@@ -18,7 +18,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fail, git, mainRepo, loadConfig, runMain } from './lib/common.mjs';
 import { readBoard, feature, featureDir, waves, baseOf } from './lib/store.mjs';
-import { crewState, alive } from './lib/agents.mjs';
+import { crewState, alive, vendorOf } from './lib/agents.mjs';
 import { filterLearnings } from './lib/learnings.mjs';
 
 const S = import.meta.dirname;
@@ -142,9 +142,10 @@ runMain(() => {
       for (const p of opt.inputs.split(',')) L.push(`- ${abs(p)}`);
       // The task check looks at the task's own commits by name: a fix of one task is one of them.
       if (opt.tasks && tasks.length === 1) L.push(`Commit message: "${slug} ${tasks[0]}: fix <what>" (the check finds the task's commits by that prefix).`);
-      // [models] builder_fix: from the 2nd fix round of the same thing, a stronger model does the fix (as a subagent).
+      // [models] builder_fix: from the 2nd fix round of the same thing, a stronger model does the fix (as a subagent;
+      // Claude builders only: it names a Claude model and the Agent tool).
       const round = opt.tasks ? Math.max(0, ...tasks.map((id) => f.tasks[id]?.round || 0)) : f.round || 0;
-      if (cfg.models?.builder_fix && round >= 2) L.push('', `Fix round ${round}: earlier fixes didn't hold. Hand this fix to one subagent (Agent tool, model: "${cfg.models.builder_fix}")`,
+      if (cfg.models?.builder_fix && vendorOf(cfg, 'builder') === 'claude' && round >= 2) L.push('', `Fix round ${round}: earlier fixes didn't hold. Hand this fix to one subagent (Agent tool, model: "${cfg.models.builder_fix}")`,
         'with the inputs, the contract and your hard rules; it finds the root cause first. Then review its diff yourself, run the acceptance commands and commit.');
       R.push(`when done: ${report((opt.report || `done ${slug} fix <sha>`).replace('<sha>', '<short-sha>'))}`);
     } else if (kind === 'sync') {

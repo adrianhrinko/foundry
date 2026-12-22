@@ -79,10 +79,38 @@ export function renderSettings(project, repo) {
 export const roleOf = (agent) => agent.match(/^(builder|reviewer|architect|researcher)-/)?.[1] ?? agent;
 
 // Environment for everything the crew runs (agents and the dispatcher). hc starts programs with the core's
-// environment, not ours, so foundry's settings are passed explicitly. Crew commits are authored by Claude.
+// environment, not ours, so foundry's settings are passed explicitly. Crew commits are authored by Claude (agentArgv
+// sets Codex for Codex agents).
 export function crewEnv() {
   const pass = ['FOUNDRY_HOME', 'FOUNDRY_WORKTREES', 'FOUNDRY_NO_HERDR'].filter((k) => process.env[k]).map((k) => `${k}=${process.env[k]}`);
   return [...pass, 'GIT_AUTHOR_NAME=Claude', 'GIT_AUTHOR_EMAIL=noreply@anthropic.com'];
+}
+
+// [vendors] <role>: the agent CLI that runs a crew role.
+export const vendorOf = (cfg, role) => cfg.vendors?.[role] || 'claude';
+
+// Codex crew agents get their own CODEX_HOME per project (the user's ~/.codex stays as it is): the sandbox and
+// trusted folders (settings/crew-codex.toml), the commands that ask the human (settings/crew-codex.rules) and the
+// user's login (auth.json, linked). Rewritten on every launch, like crew-settings.json.
+export function codexHome(project, repo, cfg) {
+  const home = path.join(foundryHome(), project, 'codex-home');
+  fs.mkdirSync(path.join(home, 'rules'), { recursive: true });
+  const fill = (s) => s.replaceAll('{{PLUGIN_ROOT}}', ROOT).replaceAll('{{FOUNDRY_HOME}}', foundryHome())
+    .replaceAll('{{WORKTREES}}', path.join(worktreesHome(), project)).replaceAll('{{REPO}}', repo);
+  const writable = (cfg.codex?.writable || []).map((p) => `${JSON.stringify(p)} = "write"`).join('\n');
+  fs.writeFileSync(path.join(home, 'config.toml'), fill(fs.readFileSync(path.join(ROOT, 'settings', 'crew-codex.toml'), 'utf8')).replace('{{WRITABLE}}', writable));
+  fs.writeFileSync(path.join(home, 'rules', 'default.rules'), fill(fs.readFileSync(path.join(ROOT, 'settings', 'crew-codex.rules'), 'utf8')));
+  const auth = path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'auth.json');
+  if (!fs.existsSync(auth)) throw new FoundryError(`no Codex login at ${auth}: run \`codex login\` first`);
+  const link = path.join(home, 'auth.json');
+  if (!fs.existsSync(link)) { fs.rmSync(link, { force: true }); fs.symlinkSync(auth, link); } // force: a dangling link
+  return home;
+}
+
+// A role's instructions for a CLI without plugin agents: its agents/<role>.md body, the shared rules, the Codex note.
+export function roleInstructions(role) {
+  const body = fs.readFileSync(path.join(ROOT, 'agents', `${role}.md`), 'utf8').replace(/^---\n[\s\S]*?\n---\n/, '');
+  return [body.trim(), ...['crew-rules.md', 'crew-rules-codex.md'].map((f) => fs.readFileSync(path.join(ROOT, 'references', f), 'utf8').trim())].join('\n\n');
 }
 
 // argv for a crew agent. The crew can be swapped for a test double with FOUNDRY_CREW_CMD (JSON argv).
@@ -91,12 +119,19 @@ export function agentArgv({ agent, project, repo, cfg, first, env: extra = {} })
   const role = roleOf(agent);
   const env = ['env', `FOUNDRY_AGENT=${agent}`, ...crewEnv(), ...Object.entries(extra).map(([k, v]) => `${k}=${v}`)];
   if (process.env.FOUNDRY_CREW_CMD) return [...env, ...JSON.parse(process.env.FOUNDRY_CREW_CMD), ...(first ? [first] : [])];
+  const boot = `foundry boot: agent=${agent} project=${project} repo=${repo} board=${path.join(ROOT, 'scripts', 'board')}. Reply "ready" and wait for jobs.`;
+  if (vendorOf(cfg, role) === 'codex') {
+    // --no-daemon: a CODEX_HOME of its own would start its own background server, which can stop the TUI on a prompt.
+    return [...env, 'GIT_AUTHOR_NAME=Codex', 'GIT_AUTHOR_EMAIL=noreply@openai.com', `CODEX_HOME=${codexHome(project, repo, cfg)}`,
+      'codex', '--no-daemon', '-c', `developer_instructions=${JSON.stringify(roleInstructions(role))}`,
+      ...(cfg.models?.[role] ? ['-m', cfg.models[role]] : []), first || boot];
+  }
   const a = [...env, 'claude', '--agent', `fy:${role}`, '--permission-mode', 'auto',
     '--settings', renderSettings(project, repo), // no --add-dir: it asks for folder trust every session; allow rules cover the worktrees
     '--append-system-prompt-file', path.join(ROOT, 'references', 'crew-rules.md')]; // the rules every role shares
   if (!installed) a.push('--plugin-dir', ROOT);
   if (cfg.models?.[role]) a.push('--model', cfg.models[role]);
-  a.push(first || `foundry boot: agent=${agent} project=${project} repo=${repo} board=${path.join(ROOT, 'scripts', 'board')}. Reply "ready" and wait for jobs.`);
+  a.push(first || boot);
   return a;
 }
 
