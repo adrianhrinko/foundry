@@ -3,7 +3,7 @@
 // Opened by /fy:board:
 //   herdr-app do tab.new --name board --mod foundry-board --props '{"project":"<p>","scripts":"<plugin>/scripts","repo":"<repo>"}'
 import { View, div, PathBuilder } from "gpui-kit";
-import { v_flex, h_flex, TextView, Editor, EditorState, Popover } from "gpui-base";
+import { v_flex, h_flex, TextView, Editor, EditorState, Popover, Scrollbar } from "gpui-base";
 import { props, readTextFile, writeTextFile, watchFolder, exec, run, theme, home, settings } from "herdr";
 
 // Task state → [icon in the task menu, words on its page].
@@ -507,11 +507,14 @@ export default class FoundryBoard extends View {
       .child(div().text_size(13.5).text_color(t.muted).child(`No dependencies between ${this.showDone ? "" : "open "}features yet. Ask the lead ("X needs Y first"), or: board feature set <slug> after=<slug>`))
       .when(Boolean(loose), (e) => e.child(div().text_size(12).text_color(t.dim).child(loose)));
     return v_flex().flex_1().min_h(0)
-      .child(div().id("graph").flex_1().min_h(0).overflow_scrollbar()
-        .child(div().relative().w(g.w).h(g.h)
-          .children(g.bands.slice(1).map((band, i) => div().id(`band-${i}`).absolute().left(PAD).top(band.y - BAND_GAP / 2).w(g.w - PAD * 2).h(1).bg(t.border)))
-          .children(this.graphEdges(g, t))
-          .children(g.nodes.map((f) => this.graphNode(f, t, g.pos[f.slug])))))
+      // overflow_scrollbar() loses one axis (the graph's height or width never counts), so a plain scroll area + bar.
+      .child(div().flex_1().min_h(0).relative()
+        .child(div().id("graph").size_full().overflow_scroll()
+          .child(div().relative().w(g.w).h(g.h)
+            .children(g.bands.slice(1).map((band, i) => div().id(`band-${i}`).absolute().left(PAD).top(band.y - BAND_GAP / 2).w(g.w - PAD * 2).h(1).bg(t.border)))
+            .children(this.graphEdges(g, t))
+            .children(g.nodes.map((f) => this.graphNode(f, t, g.pos[f.slug])))))
+        .child(Scrollbar.new("graph").absolute().inset_0()))
       .when(Boolean(loose), (e) => e.child(div().flex_none().px(14).py(8).border_t(1).border_color(t.border).text_size(12).text_color(t.dim).child(loose)));
   }
 
