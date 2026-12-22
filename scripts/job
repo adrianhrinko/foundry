@@ -183,7 +183,8 @@ runMain(() => {
     L.push('', `Do: plan. Read the spec, write task contracts with ${BOARD} task add ${slug} <id> --title .. --contract '<json>'`,
       `(fields: criteria, files, acceptance, wiring, frozen, depends_on), then ${BOARD} plan ${slug}.`,
       'Ask the human yourself (AskUserQuestion) about decisions the spec leaves open; record each with board decision.',
-      `${budget}. Over it: plan only the first feature and add the rest as backlog features that come after it (${BOARD} feature add …, feature set <slug> after=${slug}); say so in the report.`);
+      `${budget}. Over it: plan only the first feature and add the rest as specced features that come after it, each with its spec.md`,
+      `(its criteria + your findings) and research.md (the parts that apply), as your role's "Split" says; say so in the report.`);
     if (f.lane === 'full') L.push(`Also write an ADR to ${path.join(fdir, 'adr.md')}.`);
     if (opt.revise) L.push('', `Revise: the plan reviewer's findings are in ${abs(opt.revise)}. Fix every critical and required one`,
       `(change contracts: ${path.join(S, 'edit')} ${slug} --write, edit the tasks.md it prints, then ${path.join(S, 'edit')} ${slug} --apply;`,
