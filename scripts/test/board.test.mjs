@@ -214,3 +214,16 @@ test('directDeps: only direct predecessors are shown (plan and task files); stor
   assert.match(fs.readFileSync(path.join(dir, 'tasks', 'T4.md'), 'utf8'), /feature: Chain · after T3\n/);
   assert.deepEqual(read().features.chain.tasks.T4.contract.depends_on, ['T1', 'T2', 'T3']);
 });
+
+test('archive: a done feature keeps its tasks and jobs in archive.json, not board.json; they come back when it reopens', () => {
+  assert.equal(run('feature', 'add', 'arch', '--title', 'Archived', '--state', 'ready').code, 0);
+  assert.equal(run('task', 'add', 'arch', 'T1', '--title', 'one').code, 0);
+  assert.equal(run('feature', 'set', 'arch', 'state=done').code, 0);
+  const archive = path.join(home, 'demo', 'features', 'arch', 'archive.json');
+  assert.deepEqual(read().features.arch.tasks, {});
+  assert.equal(JSON.parse(fs.readFileSync(archive, 'utf8')).tasks.T1.title, 'one');
+  assert.equal(run('task', 'set', 'arch', 'T1', 'round=2').code, 0); // edits reach the archive through readBoard
+  assert.equal(JSON.parse(fs.readFileSync(archive, 'utf8')).tasks.T1.round, 2);
+  assert.equal(run('feature', 'set', 'arch', 'state=idea').code, 0);
+  assert.equal(read().features.arch.tasks.T1.round, 2);
+});

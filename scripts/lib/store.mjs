@@ -74,6 +74,12 @@ export function readBoard(project) {
   const b = JSON.parse(fs.readFileSync(file, 'utf8'));
   b.agents ||= {};
   for (const f of Object.values(b.features)) {
+    if (ARCHIVED.includes(f.state) && !Object.keys(f.tasks || {}).length) {
+      const a = readArchive(project, f.slug);
+      f.tasks = a.tasks || {};
+      if (a.jobs) f.jobs = [...a.jobs, ...(f.jobs || [])]; // jobs added since (e.g. learn) by a process on older code
+    }
+    f.tasks ||= {};
     f.decisions ||= []; f.round ||= 0; f.after ||= [];
     for (const t of Object.values(f.tasks)) t.contract = { files: [], acceptance: [], wiring: [], frozen: [], depends_on: [], ...t.contract };
   }
@@ -84,8 +90,30 @@ export function writeBoard(project, b) {
   b.updated = new Date().toISOString();
   const file = boardFile(project);
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(b, null, 2) + '\n');
+  const features = {};
+  for (const [slug, f] of Object.entries(b.features)) {
+    if (!ARCHIVED.includes(f.state)) { features[slug] = f; continue; }
+    const { tasks, jobs, ...rest } = f;
+    writeArchive(project, slug, { tasks, jobs });
+    features[slug] = { ...rest, tasks: {} }; // empty, not absent: processes still on older code read f.tasks
+  }
+  fs.writeFileSync(tmp, JSON.stringify({ ...b, features }, null, 2) + '\n');
   fs.renameSync(tmp, file);
+}
+
+// Finished features keep their tasks and job list in features/<slug>/archive.json, not board.json: the board panel
+// reads board.json through Herdr, which refuses text files over 1 MiB. readBoard puts them back, so callers see no change.
+const ARCHIVED = ['done', 'dropped'];
+const archiveFile = (project, slug) => path.join(featureDir(project, slug), 'archive.json');
+function readArchive(project, slug) {
+  try { return JSON.parse(fs.readFileSync(archiveFile(project, slug), 'utf8')); } catch { return {}; }
+}
+function writeArchive(project, slug, data) {
+  const file = archiveFile(project, slug), text = JSON.stringify(data, null, 2) + '\n';
+  try { if (fs.readFileSync(file, 'utf8') === text) return; } catch {}
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(`${file}.${process.pid}.tmp`, text);
+  fs.renameSync(`${file}.${process.pid}.tmp`, file);
 }
 
 // Read-modify-write under a lock directory; stale locks (> 10 s) are taken over. Returns fn's result.

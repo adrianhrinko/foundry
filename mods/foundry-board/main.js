@@ -29,6 +29,7 @@ const PRE = ["idea", "specced", "researching", "planning", "planned", "ready", "
 // On hold (f.on_hold = why): parked in its column, dashed and faded; the dispatcher never starts or builds it.
 // Not while a builder is at work (building, review). Hold offers these reasons.
 const HOLDABLE = [...PRE, "needs-you"];
+const VENDOR = { claude: "Claude", codex: "Codex" };
 const HOLD_REASONS = ["Blocker", "Needs a spike", "Waits on other tickets", "Needs a decision"];
 const holdColor = (t) => t.warning ?? t.ansi3 ?? t.blocked;
 function blockers(b, f) {
@@ -240,7 +241,10 @@ export default class FoundryBoard extends View {
   }
 
   async reload(cx) {
-    this.board = parse(await readTextFile(`${this.dir}/board.json`), null);
+    // A failed read (e.g. Herdr refuses text files over 1 MiB) is shown, not thrown: a throw ends the reload loops.
+    let text = null; this.loadError = null;
+    try { text = await readTextFile(`${this.dir}/board.json`); } catch (e) { this.loadError = String(e?.message ?? e); }
+    this.board = parse(text, null);
     epicIndex = this.board ? epicColors(this.board) : {};
     this.crew = parse(await readTextFile(`${this.dir}/crew.json`), {});
     this.app = parse(await readTextFile(`${this.dir}/app.json`), null);
@@ -263,6 +267,9 @@ export default class FoundryBoard extends View {
       this.summary = (await readTextFile(`${this.dir}/features/${this.page}/runs/summary.md`)) ?? "";
       this.spec = (await readTextFile(`${this.dir}/features/${this.page}/spec.md`)) ?? "";
       this.evidence = (await readTextFile(`${this.dir}/features/${this.page}/runs/merge-verify/evidence.md`)) ?? "";
+      // Finished features keep their tasks in archive.json (see scripts/lib/store.mjs).
+      const f = this.board?.features?.[this.page];
+      if (f && ["done", "dropped"].includes(f.state) && !Object.keys(f.tasks || {}).length) f.tasks = parse(await readTextFile(`${this.dir}/features/${this.page}/archive.json`), {}).tasks ?? {};
     }
     cx.notify();
   }
@@ -374,7 +381,8 @@ export default class FoundryBoard extends View {
     const done = tasks.filter((x) => x.state === "done").length;
     const merging = this.merging[f.slug];
     const inReview = f.state === "review", alert = f.state === "needs-you" || (inReview && Boolean(f.attention) && !merging); // attention in review: the merge check failed
-    const sub = [f.lane, f.phase, f.builder].filter(Boolean).join(" · ");
+    const out = this.board.failover?.out || {}, vendor = f.builder && this.crew[f.builder]?.vendor; // [vendors] failover
+    const sub = [f.lane, f.phase, f.builder, vendor && Object.keys(out).length && !out[vendor] ? `on ${VENDOR[vendor]}` : null].filter(Boolean).join(" · ");
     const bl = PRE.includes(f.state) ? blockers(this.board, f) : { hard: [], soft: null };
     const chain = bl.hard.length ? `⛓ after ${bl.hard.join(", ")}` : bl.soft ? `⛓ after ${bl.soft} (in review: can build on it)` : null;
     const held = f.state === "ready" && f.held && !f.held.startsWith("after ") && !f.on_hold ? f.held : null; // other reasons (shared files)
@@ -772,6 +780,11 @@ export default class FoundryBoard extends View {
   needsYou(all) {
     // In review with attention: the merge check failed (same rule as the card's ⚠).
     const items = all.filter((f) => f.state === "needs-you" || (f.state === "review" && f.attention) || (f.state === "building" && f.attention?.startsWith("no progress"))).map((f) => ({ f, text: `${f.title}: ${f.attention || "needs you"}` }));
+    // [vendors] failover: who is out of credits (all projects), and where the crew runs meanwhile
+    const out = Object.entries(this.board.failover?.out || {});
+    const until = (o) => (o.until ? ` until ${new Date(o.until).toTimeString().slice(0, 5)}` : "");
+    if (out.length > 1) items.push({ key: "vendors", text: `Claude and Codex are both out of credits: nothing new starts until one is back (${out.map(([v, o]) => `${VENDOR[v]}${until(o) || " ?"}`).join(", ")})` });
+    else if (out.length) items.push({ key: "vendors", text: `${VENDOR[out[0][0]]} out of credits${until(out[0][1])} · the crew runs on ${VENDOR[out[0][0] === "claude" ? "codex" : "claude"]}` });
     for (const [agent, status] of Object.entries(this.board.attention || {})) {
       const f = all.find((x) => agent.endsWith(`-${x.slug}`) && /^(builder|reviewer|architect|researcher)-/.test(agent));
       const what = status === "blocked" ? "waiting for you (permission or question)" : status;
@@ -789,7 +802,7 @@ export default class FoundryBoard extends View {
 
   render(cx) {
     const t = theme();
-    if (!this.board) return div().p(16).text_color(t.muted).child(`No board at ${this.dir}. Run /fy:setup.`);
+    if (!this.board) return div().p(16).text_color(t.muted).child(this.loadError ? `Can't read ${this.dir}/board.json: ${this.loadError}` : `No board at ${this.dir}. Run /fy:setup.`);
     const f = this.page && this.board.features[this.page];
     if (f) return v_flex().size_full().bg(t.background ?? t.chrome).child(this.pageView(f, t));
     const all = Object.values(this.board.features);
