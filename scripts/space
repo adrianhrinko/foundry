@@ -15,20 +15,21 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fail, mainRepo, loadConfig, runMain, slotEnv } from './lib/common.mjs';
 import { readBoard, feature } from './lib/store.mjs';
-import { hc, hcJson, alive, herdr, herdrSpaces, spaceByFolder, projectSpace, crewState, agentArgv, label, termName, roleOf } from './lib/agents.mjs';
+import { hc, hcJson, alive, herdr, herdrSpaces, spaceByFolder, projectSpace, crewState, agentArgv, label, termName, roleOf, vendorOf } from './lib/agents.mjs';
 
 const S = import.meta.dirname;
 const opt = (args, k) => (args.includes(k) ? args[args.indexOf(k) + 1] : null);
 
 runMain(() => {
   const args = process.argv.slice(2);
-  const [cmd, target] = args.filter((a, i) => !a.startsWith('--') && !['--job', '--agent'].includes(args[i - 1]));
+  const [cmd, target] = args.filter((a, i) => !a.startsWith('--') && !['--job', '--agent', '--note'].includes(args[i - 1]));
   const repo = mainRepo();
   const project = path.basename(repo);
   const cfg = loadConfig(repo);
   const { crew, update } = crewState(project);
 
-  function open(slug, first, agent = `builder-${slug}`, inProject = false) {
+  // note: one more line after the job (a failover restart says what happened).
+  function open(slug, first, agent = `builder-${slug}`, inProject = false, note = null) {
     const f = feature(readBoard(project), slug);
     const role = roleOf(agent);
     if (crew[agent]?.terminal && alive(crew[agent].terminal)) return console.log(`${agent} already running`);
@@ -36,7 +37,7 @@ runMain(() => {
     if (role === 'builder' && !f.worktree) fail(`${slug} has no worktree`);
     const own = !inProject && f.worktree;
     const cwd = own ? f.worktree : repo;
-    const argv = agentArgv({ agent, project, repo, cfg, first: first ? `job ${first}` : null, env: slotEnv(cfg, f.slot) });
+    const argv = agentArgv({ agent, project, repo, cfg, first: first ? `job ${first}${note ? `\n${note}` : ''}` : null, env: slotEnv(cfg, f.slot) });
     let t = null, space = own ? spaceByFolder(f.worktree) : projectSpace(repo);
     const name = own ? role : `${role} · ${slug}`;
     if (space) t = herdr(['do', 'tab.new', '--space', space.id, '--name', name, '--folder', cwd, '--argv', JSON.stringify(argv), '--focus', 'false'])?.terminal || null;
@@ -49,7 +50,7 @@ runMain(() => {
     }
     if (!t) t = hcJson(['run', '--bg', '--no-parent', '--name', termName(project, agent), '--cwd', cwd, ...argv]).address;
     label(t, project, agent);
-    update({ [agent]: { terminal: t, space: space?.id || null, slug, started: new Date().toISOString() } });
+    update({ [agent]: { terminal: t, space: space?.id || null, slug, started: new Date().toISOString(), vendor: vendorOf(cfg, role) } });
     console.log(`${agent} ${t}${space?.id ? ` in ${own ? `space ${slug}` : 'the project space'}` : ' (background)'}`);
   }
 
@@ -62,8 +63,8 @@ runMain(() => {
 
   switch (cmd) {
     case 'open':
-      if (!target) fail('usage: space open <slug> [--agent A] [--job file] [--project]');
-      return open(target, opt(args, '--job') && path.resolve(opt(args, '--job')), opt(args, '--agent') || undefined, args.includes('--project'));
+      if (!target) fail('usage: space open <slug> [--agent A] [--job file] [--project] [--note text]');
+      return open(target, opt(args, '--job') && path.resolve(opt(args, '--job')), opt(args, '--agent') || undefined, args.includes('--project'), opt(args, '--note'));
     case 'stop':
       if (!target) fail('usage: space stop <agent>');
       stop(target);

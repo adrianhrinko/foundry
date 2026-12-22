@@ -8,6 +8,12 @@
 //          {do:'check', slug, task} · {do:'verify', slug} · {do:'summary', slug} · {do:'automerge', slug} · {do:'restart', agent, slug}
 //          {do:'cleanup', slug, agent} · {do:'stop', agent} · {do:'notify', text} · {do:'log', text}
 //          {do:'approve', slug} (autopilot: write the plan, mark it Ready)
+// Vendor failover ([vendors] failover; ctx.isOut(vendor), ctx.onFallback(agent), ctx.crewAgents, ctx.paused):
+//   limit <agent> <vendor> <until|-> <kind> [handoff file]   the agent's vendor is out of credits → restart it on the
+//                                             other one; it reads the handoff (lib/handoff.mjs) first
+//   restored <vendor>                         back: idle agents on the fallback stop (their next job starts them on
+//                                             the configured vendor); agents that waited for a vendor get their job again
+//   b.failover = { out: {vendor: {until}}, waiting: {agent: slug}, handoff: {agent: file} } (out mirrored from ~/.foundry/vendors.json)
 // Autopilot ([autopilot] on): specced features are prepared without the lead; f.prep says where they are:
 //   plan → (needs-research → research → back to specced) → planned → critic → approve, or critic → revise → critic → approve.
 //   Reports for prep come to the inbox only for features the dispatcher picked (f.prep set); others go to the lead.
@@ -38,6 +44,8 @@ export function parseReport(line) {
   if ((m = s.match(/^mergefail (\S+)(?: (\S+))?/))) return { kind: 'mergefail', slug: m[1], file: m[2] || null };
   if ((m = s.match(/^mergefix (\S+) (\S+)/))) return { kind: 'mergefix', slug: m[1], file: m[2] };
   if ((m = s.match(/^learned ([^\s:]+)/))) return { kind: 'learned', slug: m[1] };
+  if ((m = s.match(/^limit (\S+) (claude|codex) (\S+) (\S+)(?: (\S+))?/))) return { kind: 'limit', agent: m[1], vendor: m[2], until: m[3] === '-' ? null : m[3], what: m[4], handoff: m[5] || null };
+  if ((m = s.match(/^restored (claude|codex)$/))) return { kind: 'restored', vendor: m[1] };
   if ((m = s.match(/^ready (\S+)$/))) return { kind: 'ready', slug: m[1] }; // from the board: reconcile now
   if ((m = s.match(/^needs-research ([^\s:]+):?\s*(.*)$/))) return { kind: 'needs-research', slug: m[1], why: m[2] };
   if ((m = s.match(/^researched ([^\s:]+): (go|caveats|blocked)\b/))) return { kind: 'researched', slug: m[1], verdict: m[2] };
@@ -114,8 +122,58 @@ function escalate(b, f, target, why, ctx, actions) {
   actions.push({ do: 'log', text: `${f.slug} ${target} → architect: ${why}` });
 }
 
+const VENDOR = { claude: 'Claude', codex: 'Codex' };
+const otherVendor = (v) => (v === 'claude' ? 'codex' : 'claude');
+const hhmm = (iso) => new Date(iso).toTimeString().slice(0, 5);
+const failover = (b) => { b.failover ||= { out: {}, waiting: {} }; b.failover.handoff ||= {}; return b.failover; };
+// The first line the restarted agent gets after its job: what happened, and the handoff to read first.
+const resumeNote = (why, agent, file) => `Continuing after ${why}: ${file ? `read ${file} first (what ${agent} did on this job before it stopped), then ` : ''}check git status / git log and the task progress before you continue. Don't redo finished work.`;
+
+// An agent on the fallback vendor whose configured vendor is back, with nothing in flight and no job in this batch:
+// stop it, so its next job starts it on the configured vendor (switch back between jobs, never mid-job).
+export function switchBack(b, agent, actions, ctx) {
+  if (!agent || !ctx.onFallback?.(agent) || inFlight(b, agent) || actions.some((a) => a.agent === agent)) return [];
+  return [{ do: 'stop', agent }, { do: 'log', text: `${agent}: its vendor is back; it starts there with its next job` }];
+}
+
+function vendorEvent(b, ev, ctx) {
+  const fo = failover(b);
+  if (ev.kind === 'restored') {
+    if (!fo.out[ev.vendor]) return [];
+    delete fo.out[ev.vendor];
+    const actions = [{ do: 'log', text: `${VENDOR[ev.vendor]} has credits again: the crew goes back to the configured vendors` }];
+    for (const [agent, slug] of Object.entries(fo.waiting)) {
+      delete fo.waiting[agent];
+      if (inFlight(b, agent)) actions.push({ do: 'restart', agent, slug, fresh: true, note: resumeNote('both vendors ran out of credits', agent, fo.handoff[agent]) });
+      delete fo.handoff[agent];
+    }
+    for (const agent of ctx.crewAgents || []) actions.push(...switchBack(b, agent, actions, ctx));
+    return actions;
+  }
+  // limit: the error-state restart (reconcile) would only hit the same limit again
+  delete (b.errored || {})[ev.agent];
+  delete (b.attention || {})[ev.agent];
+  const actions = [];
+  const until = ev.until ? ` until ${hhmm(ev.until)}` : '';
+  if (!fo.out[ev.vendor]) actions.push({ do: 'notify', text: `${VENDOR[ev.vendor]} is out of credits (${ev.what})${until}` });
+  fo.out[ev.vendor] = { until: ev.until };
+  const work = inFlight(b, ev.agent);
+  if (!work) return actions;
+  const fallback = otherVendor(ev.vendor);
+  if (ev.handoff) fo.handoff[ev.agent] = ev.handoff;
+  if (ctx.isOut?.(fallback)) {
+    fo.waiting[ev.agent] = work.slug;
+    actions.push({ do: 'log', text: `${ev.agent} waits: ${VENDOR[ev.vendor]} and ${VENDOR[fallback]} are both out of credits` });
+    return actions;
+  }
+  actions.push({ do: 'restart', agent: ev.agent, slug: work.slug, fresh: true, note: resumeNote(`${VENDOR[ev.vendor]} ran out of credits`, ev.agent, ev.handoff) },
+    { do: 'log', text: `${ev.agent}: ${VENDOR[ev.vendor]} out of credits${until}; restarting it on ${VENDOR[fallback]} with the same ${work.kind} job` });
+  return actions;
+}
+
 export function applyEvent(b, ev, ctx) {
   const actions = [];
+  if (ev.kind === 'limit' || ev.kind === 'restored') return vendorEvent(b, ev, ctx);
   if (ev.kind === 'agent') {
     b.attention ||= {};
     // When an agent stopped after working (its turn ended): reconcile resumes a builder that left tasks unfinished.
@@ -322,6 +380,8 @@ export function applyEvent(b, ev, ctx) {
 
 export function reconcile(b, ctx) {
   const actions = [];
+  // Both vendors out of credits ([vendors] failover): nothing new starts until one is back (restored).
+  if (ctx.paused) return actions;
   const live = Object.values(b.features);
   let running = live.filter((f) => (ACTIVE.includes(f.state) || f.state === 'needs-you') && f.builder).length;
 
@@ -506,6 +566,7 @@ export function reconcile(b, ctx) {
 
 // One word for Herdr: what the dispatcher shows as its own agent status.
 export function attentionState(b) {
+  if (Object.keys(b.failover?.out || {}).length >= 2) return 'blocked';
   if (Object.keys(b.attention || {}).length || Object.values(b.features).some((f) => f.state === 'needs-you' || (f.state === 'review' && f.attention) || (f.state === 'building' && f.attention?.startsWith('no progress')))) return 'blocked';
   const working = Object.values(b.features).some((f) => f.state === 'building');
   return working ? 'working' : 'idle';

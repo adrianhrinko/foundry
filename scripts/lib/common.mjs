@@ -103,6 +103,10 @@ export function loadConfig(repo) {
 //   [models]  <role> = "opus"   a role's model · builder_fix = "opus": from fix round 2 the builder hands the fix to a
 //             subagent on that model
 //   [vendors] <role> = "claude" (default) | "codex"   which agent CLI runs a crew role ([models] goes to that CLI)
+//             failover = false   true: a role whose vendor is out of credits runs on the other one until it's back
+//             (state machine-wide in ~/.foundry/vendors.json; [models] claude / codex = the model used there)
+//             handoff_kb = 100   size cap of the handoff the new agent reads first (what the stuck one did on the job,
+//             from its session log); 0 = no handoff
 //   [codex]   writable = ["~/.gradle", …]   more folders a Codex crew agent may write (its sandbox: worktrees,
 //             foundry's folder, tmp and ~/.cache)
 //   [autopilot] on = false   true: an approved spec goes on by itself: research when the architect asks for it,
@@ -199,7 +203,12 @@ export function normalizeConfig(raw) {
   }
   // [vendors]: per role, the agent CLI that runs it (lib/agents.mjs). [codex] writable: extra sandbox folders.
   cfg.vendors = { ...(raw.vendors || {}) };
+  cfg.vendors.failover ??= false;
+  if (typeof cfg.vendors.failover !== 'boolean') fail('.foundry.toml: [vendors] failover must be true or false');
+  cfg.vendors.handoff_kb ??= 100;
+  if (!(Number.isInteger(cfg.vendors.handoff_kb) && cfg.vendors.handoff_kb >= 0)) fail('.foundry.toml: [vendors] handoff_kb must be a whole number ≥ 0');
   for (const [k, v] of Object.entries(cfg.vendors)) {
+    if (['failover', 'handoff_kb'].includes(k)) continue;
     if (!['builder', 'reviewer', 'architect', 'researcher'].includes(k)) fail(`.foundry.toml: [vendors] ${k}: roles are builder, reviewer, architect, researcher`);
     if (!['claude', 'codex'].includes(v)) fail(`.foundry.toml: [vendors] ${k} must be "claude" or "codex"`);
   }

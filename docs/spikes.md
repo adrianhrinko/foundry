@@ -53,3 +53,22 @@ Verdict: a Codex builder or reviewer can be held to about the same guardrails as
 no main checkout, no secrets, and approval prompts that show as `blocked`. Two gaps remain: "ask before editing
 file X" (d': Codex globs only take `none`, so it isn't mirrored; `[merge] review_paths` covers it) and asking the
 human (h: a `blocked` report with a question file instead).
+
+## Vendor failover spike: what a quota limit looks like (2026-12-22, Claude Code 2.1.330, Codex CLI 0.179.0)
+
+No limit can be hit on demand, so this reads real limits from the user's own logs (Claude: 17 hits in crew and lead
+sessions, 2026-12-05..21) and the Codex binary/rollouts (no real Codex hit yet).
+
+| # | Question | Result | Consequence |
+|---|---|---|---|
+| a | Claude: session log on a limit | ✅ transcript entry `isApiErrorMessage: true`, `error: "rate_limit"`, `apiErrorStatus: 429`, model `<synthetic>`, text `You've hit your 5-hour limit · resets 12:20am (Europe/Warsaw) · out of usage credits` (also `weekly limit · resets 10pm (…)`) | Detection reads the agent's own transcript (`transcriptDir(cwd)`), only entries from the last minutes |
+| b | Claude: the Herdr state | ✅ `error` within 0.3 s of the entry (mealflow dispatch.log 2026-12-21 14:33:23: `builder-supabase-offline-queue error`); hc's own notice repeats the text (`hit an error: You've hit your 5-hour limit …`) | The `error` event triggers detection, no screen scraping |
+| c | Claude: today's behaviour | ❌ the error-state restart 13 min later hit the same limit again (second entry 14:46:38); the work waited until the user came back | What failover fixes |
+| d | Claude: reset time | ✅ always given as a wall-clock time + IANA zone, no date for times within a day; parsed to the next such moment. The 2026-12-21 weekly limit "resets 10pm (Europe/Warsaw)" = 21:00Z; the session resumed at 21:01Z | `until` from the message; a test call only when it's missing |
+| e | Claude: other errors | ✅ different text: `server_error` (sleep), `authentication_failed` ("Login expired"); no plain 429 seen. Only "hit your … limit" (or "credit balance is too low") counts | Transient errors keep the existing restart |
+| f | Codex: session log | ⚠️ every `token_count` event carries `rate_limits` (`primary`/`secondary` `used_percent`, `window_minutes`, `resets_at` epoch s, `rate_limit_reached_type`, `credits`). Error codes in the binary: `usage_limit_reached`, `quota_exceeded`, `workspace_*_credits_depleted`; TUI text contains ". Try again at " | Detection: `rate_limit_reached_type` set or a window at 100 %, or an error event mentioning the limit; `until` from `resets_at`. Not seen live: unverified until a real Codex limit |
+| g | Codex: the Herdr state on a limit | ❓ unknown (no hit) | If it ends `done` rather than `error`, detection doesn't run; the stall watchdog stays the backstop |
+| h | Test call while out | ❓ not testable now | Probe counts as back only on exit 0 + "ok" + no limit text |
+
+Verdict: go. Claude detection is solid (log + `error` state, reset time parseable). Codex detection is built on the
+log fields, with (f) and (g) to confirm on the first real Codex limit.

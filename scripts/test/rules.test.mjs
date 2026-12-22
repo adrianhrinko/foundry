@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseReport, applyEvent, reconcile, attentionState, reportProblem } from '../lib/rules.mjs';
+import { parseReport, applyEvent, reconcile, attentionState, reportProblem, switchBack } from '../lib/rules.mjs';
 import { newBoard, newFeature, newTask } from '../lib/store.mjs';
 
 const ctx = (o = {}) => ({ maxRounds: 2, maxParallel: 2, head: () => 'h0', ...o });
@@ -515,4 +515,56 @@ test('[verify] triage in the qa report: flaky is noted; base red is noted, notif
   const r = reconcile(b, ctx({ mergePolicy: { auto: 'always', max_lines: 999, review_paths: [] }, diffStat: () => ({ lines: 1, files: ['x'] }) }));
   assert.equal(b.features.a.state, 'review');
   assert.deepEqual(r.filter((x) => x.do === 'automerge'), [], 'not merged on its own while the base is red');
+});
+
+test('failover: a limit restarts the agent on the other vendor with the same job, not counted as a crash', () => {
+  assert.deepEqual(parseReport('limit builder-a claude 2026-12-02T15:00:00.000Z 5-hour'), { kind: 'limit', agent: 'builder-a', vendor: 'claude', until: '2026-12-02T15:00:00.000Z', what: '5-hour', handoff: null });
+  assert.equal(parseReport('limit builder-a claude - weekly /h/runs/handoff-builder-a.md').handoff, '/h/runs/handoff-builder-a.md');
+  assert.equal(parseReport('limit builder-a claude - weekly').until, null);
+  assert.deepEqual(parseReport('restored codex'), { kind: 'restored', vendor: 'codex' });
+  const b = board(['a', ['T1']]);
+  reconcile(b, ctx());
+  ev(b, 'agent builder-a error');
+  const out = ev(b, 'limit builder-a claude 2026-12-02T15:00:00.000Z 5-hour /h/handoff-builder-a.md', ctx({ isOut: () => false }));
+  const r = out.find((x) => x.do === 'restart');
+  assert.equal(r.agent, 'builder-a'); assert.equal(r.slug, 'a'); assert.equal(r.fresh, true); assert.match(r.note, /Claude ran out of credits: read \/h\/handoff-builder-a.md first/);
+  assert.ok(out.some((x) => x.do === 'notify' && /Claude is out of credits/.test(x.text)));
+  assert.equal(b.errored['builder-a'], undefined, 'the error-state restart does not fire on top');
+  assert.equal(b.restarts?.['builder-a'], undefined, 'the crash guard is untouched');
+  assert.deepEqual(b.failover.out, { claude: { until: '2026-12-02T15:00:00.000Z' } });
+  assert.ok(!ev(b, 'limit reviewer-a claude - 5-hour', ctx({ isOut: () => false })).some((x) => x.do === 'notify'), 'notified once per vendor');
+  assert.deepEqual(ev(board(['z', []]), 'limit reviewer-z claude - 5-hour', ctx({ isOut: () => false })).filter((x) => x.do === 'restart'), [], 'nothing in flight: nothing to restart');
+});
+
+test('failover: both out → the agent waits, nothing new starts, board blocked; one back → its job again', () => {
+  const b = board(['a', ['T1']], ['q', ['T1']]);
+  reconcile(b, ctx({ maxParallel: 1 }));
+  ev(b, 'limit builder-a claude - 5-hour', ctx({ isOut: () => false }));
+  const out = ev(b, 'limit builder-a codex - usage /h/handoff-builder-a.md', ctx({ isOut: (v) => v === 'claude' }));
+  assert.deepEqual(out.filter((x) => x.do === 'restart'), []);
+  assert.deepEqual(b.failover.waiting, { 'builder-a': 'a' });
+  assert.equal(attentionState(b), 'blocked');
+  b.features.a.state = 'done'; // a slot frees up, but both are out
+  assert.deepEqual(reconcile(b, ctx({ maxParallel: 1, paused: true })), []);
+  b.features.a.state = 'building';
+  const back = ev(b, 'restored codex', ctx({ isOut: (v) => v === 'claude', crewAgents: [] }));
+  assert.equal(back.find((x) => x.do === 'restart')?.agent, 'builder-a');
+  assert.match(back.find((x) => x.do === 'restart').note, /read \/h\/handoff-builder-a.md first/, 'the handoff waits with it');
+  assert.deepEqual(b.failover.waiting, {});
+  assert.deepEqual(Object.keys(b.failover.out), ['claude']);
+});
+
+test('failover: restored → idle agents on the fallback stop, busy ones switch after their report', () => {
+  const b = board(['a', ['T1']]);
+  reconcile(b, ctx());
+  ev(b, 'limit builder-a claude - 5-hour', ctx({ isOut: () => false }));
+  const fallback = ctx({ onFallback: (a) => ['builder-a', 'reviewer-a'].includes(a), crewAgents: ['builder-a', 'reviewer-a'] });
+  const back = ev(b, 'restored claude', fallback);
+  assert.deepEqual(back.filter((x) => x.do === 'stop').map((x) => x.agent), ['reviewer-a'], 'the builder is mid-build: it keeps going');
+  assert.deepEqual(ev(b, 'restored claude', fallback), [], 'already back');
+  assert.deepEqual(switchBack(b, 'builder-a', [], fallback), [], 'still in flight');
+  b.features.a.inflight.builder = null;
+  assert.deepEqual(switchBack(b, 'builder-a', [{ do: 'job', agent: 'builder-a' }], fallback), [], 'a job in this batch keeps it');
+  assert.equal(switchBack(b, 'builder-a', [], fallback)[0].do, 'stop');
+  assert.deepEqual(switchBack(b, 'builder-a', [], ctx()), [], 'failover off: never');
 });

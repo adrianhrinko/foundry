@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { foundryHome, worktreesHome, FoundryError, git } from './common.mjs';
+import { isOut, other } from './vendors.mjs';
 
 export const ROOT = path.resolve(import.meta.dirname, '..', '..');
 const installed = ROOT.startsWith(path.join(os.homedir(), '.claude', 'plugins'));
@@ -86,8 +87,15 @@ export function crewEnv() {
   return [...pass, 'GIT_AUTHOR_NAME=Claude', 'GIT_AUTHOR_EMAIL=noreply@anthropic.com'];
 }
 
-// [vendors] <role>: the agent CLI that runs a crew role.
-export const vendorOf = (cfg, role) => cfg.vendors?.[role] || 'claude';
+// [vendors] <role>: the agent CLI that runs a crew role. With failover on, the other one while it's out of credits
+// (unless both are out: then the configured one, and the dispatcher holds new work).
+export const configuredVendor = (cfg, role) => cfg.vendors?.[role] || 'claude';
+export function vendorOf(cfg, role) {
+  const v = configuredVendor(cfg, role);
+  return cfg.vendors?.failover && isOut(v) && !isOut(other(v)) ? other(v) : v;
+}
+// [models]: a role's model on its configured vendor; on the fallback, [models] claude / codex (else the CLI's default).
+const modelOf = (cfg, role, v) => (v === configuredVendor(cfg, role) ? cfg.models?.[role] : cfg.models?.[v]);
 
 // Codex crew agents get their own CODEX_HOME per project (the user's ~/.codex stays as it is): the sandbox and
 // trusted folders (settings/crew-codex.toml), the commands that ask the human (settings/crew-codex.rules) and the
@@ -120,17 +128,18 @@ export function agentArgv({ agent, project, repo, cfg, first, env: extra = {} })
   const env = ['env', `FOUNDRY_AGENT=${agent}`, ...crewEnv(), ...Object.entries(extra).map(([k, v]) => `${k}=${v}`)];
   if (process.env.FOUNDRY_CREW_CMD) return [...env, ...JSON.parse(process.env.FOUNDRY_CREW_CMD), ...(first ? [first] : [])];
   const boot = `foundry boot: agent=${agent} project=${project} repo=${repo} board=${path.join(ROOT, 'scripts', 'board')}. Reply "ready" and wait for jobs.`;
-  if (vendorOf(cfg, role) === 'codex') {
+  const vendor = vendorOf(cfg, role), model = modelOf(cfg, role, vendor);
+  if (vendor === 'codex') {
     // --no-daemon: a CODEX_HOME of its own would start its own background server, which can stop the TUI on a prompt.
     return [...env, 'GIT_AUTHOR_NAME=Codex', 'GIT_AUTHOR_EMAIL=noreply@openai.com', `CODEX_HOME=${codexHome(project, repo, cfg)}`,
       'codex', '--no-daemon', '-c', `developer_instructions=${JSON.stringify(roleInstructions(role))}`,
-      ...(cfg.models?.[role] ? ['-m', cfg.models[role]] : []), first || boot];
+      ...(model ? ['-m', model] : []), first || boot];
   }
   const a = [...env, 'claude', '--agent', `fy:${role}`, '--permission-mode', 'auto',
     '--settings', renderSettings(project, repo), // no --add-dir: it asks for folder trust every session; allow rules cover the worktrees
     '--append-system-prompt-file', path.join(ROOT, 'references', 'crew-rules.md')]; // the rules every role shares
   if (!installed) a.push('--plugin-dir', ROOT);
-  if (cfg.models?.[role]) a.push('--model', cfg.models[role]);
+  if (model) a.push('--model', model);
   a.push(first || boot);
   return a;
 }

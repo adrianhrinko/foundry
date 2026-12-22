@@ -18,6 +18,7 @@ import { execFileSync } from 'node:child_process';
 import { fail, mainRepo, loadConfig, runMain } from './lib/common.mjs';
 import { readBoard } from './lib/store.mjs';
 import { ROOT, hc, hcJson, alive, herdr, projectSpace, crewState, agentArgv, crewEnv, label, termName, leadRole } from './lib/agents.mjs';
+import os from 'node:os';
 
 const SHARED = ['dispatcher'];
 
@@ -61,6 +62,11 @@ runMain(() => {
       }
       if (todo.includes('dispatcher')) console.log(`dispatcher ${crew.dispatcher.terminal} running`);
       if (!todo.length) console.log('crew already up');
+      // [vendors] failover: either CLI may be the fallback, so both must be usable; say so now, not mid-failover.
+      if (cfg.vendors.failover) {
+        for (const bin of ['claude', 'codex']) try { execFileSync('sh', ['-c', `command -v ${bin}`], { stdio: 'ignore' }); } catch { console.error(`crew: [vendors] failover: ${bin} is not on PATH, so the crew can't fail over to it`); }
+        if (!fs.existsSync(path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'auth.json'))) console.error('crew: [vendors] failover: no Codex login (run `codex login`), so the crew can\'t fail over to Codex');
+      }
       if (!only) {
         leadRole(repo);
         execFileSync(path.join(ROOT, 'scripts', 'space'), ['ensure'], { stdio: 'inherit' });

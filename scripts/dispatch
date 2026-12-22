@@ -11,7 +11,10 @@ import { spawn, execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { mainRepo, loadConfig, runMain } from './lib/common.mjs';
 import { withBoard, readBoard, inboxFile, projectDir, featureDir, baseOf } from './lib/store.mjs';
-import { parseReport, applyEvent, reconcile, attentionState } from './lib/rules.mjs';
+import { parseReport, applyEvent, reconcile, attentionState, switchBack } from './lib/rules.mjs';
+import { VENDORS, readVendors, isOut, markOut, markBack, setProbe, detectLimit } from './lib/vendors.mjs';
+import { vendorOf, configuredVendor, roleOf, codexHome } from './lib/agents.mjs';
+import { handoff } from './lib/handoff.mjs';
 import { effort, effortLines } from './lib/usage.mjs';
 import { notifier } from './lib/notify.mjs';
 
@@ -55,6 +58,14 @@ function ctx() {
     maxRounds: cfg.max_fix_rounds ?? 2,
     maxParallel: Number(cfg.builders || 2),
     stallMinutes: cfg.dispatch.stall_minutes,
+    // [vendors] failover (lib/vendors.mjs): who is out of credits, machine-wide
+    isOut: (v) => cfg.vendors.failover && isOut(v),
+    paused: cfg.vendors.failover && VENDORS.every((v) => isOut(v)),
+    crewAgents: Object.keys(crew()).filter((a) => a !== 'dispatcher'),
+    onFallback: (agent) => {
+      const c = crew()[agent], want = configuredVendor(cfg, roleOf(agent));
+      return Boolean(c?.vendor) && c.vendor !== want && !isOut(want);
+    },
     mergePolicy: cfg.autopilot.on ? { ...cfg.merge, autopilot: true } : cfg.merge,
     diffStat: (slug) => {
       const b = readBoard(project), f = b.features[slug];
@@ -153,9 +164,9 @@ async function perform(a) {
       const last = readBoard(project).lastjob?.[a.agent];
       if (!last) return log(`${a.agent}: no job to resend`, '✗');
       const f = readBoard(project).features[a.slug];
-      if (a.fresh) await run(path.join(S, 'space'), ['stop', a.agent]); // stuck in error: a new session, same job
+      if (a.fresh) await run(path.join(S, 'space'), ['stop', a.agent]); // stuck in error: a new session, same job (on the vendor vendorOf picks now)
       const learn = f?.learn === 'running' && a.agent.startsWith('architect-');
-      const r = await run(path.join(S, 'space'), ['open', a.slug, '--agent', a.agent, '--job', last.file, ...(learn || ['planning', 'researching'].includes(f?.state) ? ['--project'] : [])]);
+      const r = await run(path.join(S, 'space'), ['open', a.slug, '--agent', a.agent, '--job', last.file, ...(learn || ['planning', 'researching'].includes(f?.state) ? ['--project'] : []), ...(a.note ? ['--note', a.note] : [])]);
       return log(r.code ? `${a.agent}: restart failed: ${r.out}` : `${a.agent} restarted with ${path.basename(last.file)}`, r.code ? '✗' : '→');
     }
     case 'start': {
@@ -237,7 +248,8 @@ function handle(line, from) {
       for (const k of Object.keys(b.attention || {})) if (!members[k]) delete b.attention[k];
       if (ev?.kind === 'agent' && !members[ev.agent]) return reconcile(b, c);
       if (ev?.slug && members[from]) closed(b, from, ev.slug); // the agent reported: its job window ends
-      return [...(ev ? applyEvent(b, ev, c) : []), ...reconcile(b, c)];
+      const acts = [...(ev ? applyEvent(b, ev, c) : []), ...reconcile(b, c)];
+      return [...acts, ...(ev?.slug && members[from] ? switchBack(b, from, acts, c) : [])]; // failover: back between jobs
     });
     if (ev && ev.kind !== 'agent') log(`${from}: ${line}`, '←');
     actions.forEach(execute);
@@ -267,6 +279,58 @@ function readInbox() {
   }
 }
 
+// [vendors] failover. An agent in error: did its vendor run out of credits? (its own session log, lib/vendors.mjs)
+function checkLimit(agent, since) {
+  const c = crew()[agent];
+  if (!c?.terminal) return;
+  let cwd;
+  try { const t = JSON.parse(execFileSync('hc', ['get', '--json', c.terminal], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })); cwd = t.foreground?.cwd || t.cwd; } catch { return; }
+  const vendor = c.vendor || vendorOf(cfg, roleOf(agent));
+  const hit = detectLimit(vendor, { cwd, project, since });
+  if (!hit) return;
+  markOut(vendor, { until: hit.until, kind: hit.kind, seen_by: `${project}/${agent}` }); // before the restart, so vendorOf picks the other one
+  // what it did on the job, for the agent that takes over ([vendors] handoff_kb; none when it stopped before doing anything)
+  let file = null;
+  try {
+    const text = handoff(vendor, { cwd, project, agent, maxKb: cfg.vendors.handoff_kb });
+    if (text) {
+      file = path.join(c.slug ? featureDir(project, c.slug) : projectDir(project), 'runs', `handoff-${agent}.md`);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, text);
+    }
+  } catch (e) { log(`${agent}: no handoff (${e.message})`, '✗'); file = null; }
+  handle(`limit ${agent} ${vendor} ${hit.until || '-'} ${hit.kind}${file ? ` ${file}` : ''}`, 'dispatcher');
+}
+
+// Every minute: a vendor past its reset time is back; one without a reset time gets a one-word test call every
+// 15 min (only one project tries: probe_at is shared). The board mirrors who is out; a vendor back → restored.
+const PROBE_MS = 15 * 60_000;
+async function probe(v) {
+  const r = v === 'claude'
+    ? await run('claude', ['-p', 'Reply with the word ok', '--model', 'haiku', '--no-session-persistence'])
+    : await run('env', [`CODEX_HOME=${codexHome(project, repo, cfg)}`, 'codex', 'exec', '--skip-git-repo-check', 'Reply with the word ok']);
+  return !r.code && /\bok\b/i.test(r.out) && !/limit|credits/i.test(r.out);
+}
+let ticking = false;
+async function vendorTick() {
+  if (ticking || !cfg.vendors.failover) return;
+  ticking = true;
+  try {
+    const now = Date.now();
+    for (const [v, e] of Object.entries(readVendors())) {
+      if (e.until && Date.parse(e.until) <= now) markBack(v);
+      else if (!e.until && !(e.probe_at && now - Date.parse(e.probe_at) < PROBE_MS)) {
+        setProbe(v, new Date(now).toISOString());
+        if (await probe(v)) markBack(v);
+      }
+    }
+    const out = Object.fromEntries(VENDORS.filter((v) => isOut(v)).map((v) => [v, { until: readVendors()[v].until || null }]));
+    const known = Object.keys(readBoard(project).failover?.out || {});
+    for (const v of known.filter((x) => !out[x])) await handle(`restored ${v}`, 'dispatcher');
+    withBoard(project, (b) => { b.failover ||= { out: {}, waiting: {} }; b.failover.out = out; }); // another project's limit shows here too
+  } catch (e) { log(`vendor check: ${e.message}`, '✗'); } finally { ticking = false; }
+}
+
 // Crew status from hc events.
 function followEvents() {
   const p = spawn('hc', ['events', '--json', '--label', `foundry.project=${project}`], { stdio: ['ignore', 'pipe', 'ignore'] });
@@ -277,6 +341,7 @@ function followEvents() {
     const agent = Object.entries(crew()).find(([, v]) => v.terminal === e.terminal)?.[0];
     if (!agent || agent === 'dispatcher') return;
     if (e.type === 'status') handle(`agent ${agent} ${e.data?.status?.state || 'idle'}`, 'hc');
+    if (e.type === 'status' && e.data?.status?.state === 'error' && cfg.vendors.failover) setTimeout(() => checkLimit(agent, Date.now()), 3000); // let the session log land
     if (e.type === 'finished') handle(`agent ${agent} exited`, 'hc');
   });
   p.on('close', () => { log('hc events stopped; reconnecting in 5 s', '✗'); setTimeout(followEvents, 5000); });
@@ -301,4 +366,5 @@ runMain(() => {
     }
   }, 30_000);
   setInterval(restartIfUpdated, 5_000);
+  setInterval(vendorTick, 60_000);
 });

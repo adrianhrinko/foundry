@@ -109,3 +109,73 @@ test('effort counts Codex crew sessions by cwd and role, cached input apart', ()
   const e = effort(repo, { worktree: wt, jobs: [] });
   assert.deepEqual(e.tokens, { reviewer: { input: 200, output: 50, cache_write: 0, cache_read: 800 } });
 });
+
+// Vendor failover ([vendors] failover). Messages below are real (Claude Code 2.1.330 transcripts, 2026-12).
+const V = await import('../lib/vendors.mjs');
+const vendorsFile = () => path.join(process.env.FOUNDRY_HOME, 'vendors.json');
+
+test('failover config: off by default, boolean only, not a role', () => {
+  assert.equal(normalizeConfig({}).vendors.failover, false);
+  assert.equal(normalizeConfig(parseToml('[vendors]\nfailover = true\nbuilder = "codex"\n')).vendors.failover, true);
+  assert.throws(() => normalizeConfig(parseToml('[vendors]\nfailover = "yes"\n')), /failover must be true or false/);
+});
+
+test('parseClaudeLimit: 5-hour and weekly limits with the reset time in its zone; 429 without "hit your" is not a quota', () => {
+  const now = Date.parse('2026-12-21T14:34:05Z'); // 15:34 in Warsaw
+  assert.deepEqual(V.parseClaudeLimit("You've hit your weekly limit · resets 10pm (Europe/Warsaw) · out of usage credits", now), { kind: 'weekly', until: '2026-12-21T21:00:00.000Z' });
+  assert.deepEqual(V.parseClaudeLimit("You've hit your 5-hour limit · resets 12:20am (Europe/Warsaw) · out of usage credits", now), { kind: '5-hour', until: '2026-12-21T23:20:00.000Z' }, 'past midnight: the next day');
+  assert.equal(V.parseClaudeLimit("You've hit your 5-hour limit · resets 12am (Europe/Warsaw)", now).until, '2026-12-21T23:00:00.000Z');
+  assert.equal(V.parseClaudeLimit("You've hit your weekly limit · resets Dec 28, 10pm (Europe/Warsaw)", now).until, '2026-12-28T21:00:00.000Z');
+  assert.deepEqual(V.parseClaudeLimit("You've hit your 5-hour limit · out of usage credits", now), { kind: '5-hour', until: null });
+  assert.equal(V.parseClaudeLimit('API Error: 429 rate_limit_error: too many requests', now), null);
+  assert.equal(V.parseClaudeLimit('API Error: Overloaded', now), null);
+});
+
+test('parseCodexLimit: rate_limits snapshot or error event; resets_at is epoch seconds', () => {
+  const snap = (o) => ({ type: 'token_count', rate_limits: { primary: { used_percent: 3, window_minutes: 43200, resets_at: 1800474974 }, secondary: null, rate_limit_reached_type: null, ...o } });
+  assert.equal(V.parseCodexLimit(snap()), null, 'a normal snapshot (real, 3 %)');
+  assert.deepEqual(V.parseCodexLimit(snap({ rate_limit_reached_type: 'rate_limit_reached' })), { kind: 'rate_limit_reached', until: new Date(1800474974e3).toISOString() });
+  assert.equal(V.parseCodexLimit(snap({ primary: { used_percent: 100, resets_at: 1800000000 } })).until, new Date(1800000000e3).toISOString());
+  assert.deepEqual(V.parseCodexLimit({ type: 'error', message: "You've hit your usage limit. Try again at 3:05 PM." }), { kind: 'usage', until: null });
+  assert.equal(V.parseCodexLimit({ type: 'error', message: 'stream disconnected' }), null);
+});
+
+test('detectLimit: the agent\'s own Claude transcript or Codex rollout, recent entries only', () => {
+  const now = Date.parse('2026-12-21T14:34:06Z');
+  const cwd = path.join(tmp, 'wt', 'demo', 'feat');
+  const dir = path.join(process.env.CLAUDE_PROJECTS_DIR, cwd.replace(/[^A-Za-z0-9]/g, '-'));
+  fs.mkdirSync(dir, { recursive: true });
+  const entry = (ts, text, error = 'rate_limit') => JSON.stringify({ type: 'assistant', timestamp: ts, error, apiErrorStatus: 429, isApiErrorMessage: true, message: { model: '<synthetic>', role: 'assistant', content: [{ type: 'text', text }] } });
+  fs.writeFileSync(path.join(dir, 's.jsonl'), `${entry('2026-12-21T09:00:00Z', "You've hit your 5-hour limit · resets 10am (Europe/Warsaw)")}\n`);
+  assert.equal(V.detectLimit('claude', { cwd, project: 'demo', since: now, now }), null, 'an old limit is not this error');
+  fs.appendFileSync(path.join(dir, 's.jsonl'), `${entry('2026-12-21T14:34:05.535Z', "You've hit your weekly limit · resets 10pm (Europe/Warsaw) · out of usage credits")}\n`);
+  assert.deepEqual(V.detectLimit('claude', { cwd, project: 'demo', since: now, now }), { vendor: 'claude', kind: 'weekly', until: '2026-12-21T21:00:00.000Z' });
+
+  const sessions = path.join(process.env.FOUNDRY_HOME, 'demo', 'codex-home', 'sessions', '2026', '12', '21');
+  fs.mkdirSync(sessions, { recursive: true });
+  const rl = (o) => JSON.stringify({ timestamp: '2026-12-21T14:34:00Z', type: 'event_msg', payload: { type: 'token_count', rate_limits: { primary: { used_percent: 100, resets_at: 1800000000 }, rate_limit_reached_type: 'rate_limit_reached', ...o } } });
+  fs.writeFileSync(path.join(sessions, 'rollout-other.jsonl'), `${JSON.stringify({ type: 'session_meta', payload: { cwd: '/elsewhere' } })}\n${rl()}\n`);
+  assert.equal(V.detectLimit('codex', { cwd, project: 'demo', since: now, now }), null, 'another agent\'s session');
+  fs.writeFileSync(path.join(sessions, 'rollout-mine.jsonl'), `${JSON.stringify({ type: 'session_meta', payload: { cwd } })}\n${rl()}\n`);
+  assert.deepEqual(V.detectLimit('codex', { cwd, project: 'demo', since: now, now }), { vendor: 'codex', kind: 'rate_limit_reached', until: new Date(1800000000e3).toISOString() });
+});
+
+test('vendorOf with failover: the other vendor while one is out, the configured one when both are out or failover is off; fallback model', () => {
+  fs.rmSync(vendorsFile(), { force: true });
+  const on = normalizeConfig(parseToml('[vendors]\nfailover = true\n[models]\nbuilder = "opus"\ncodex = "gpt-x"\n'));
+  const off = normalizeConfig(parseToml('[models]\nbuilder = "opus"\n'));
+  assert.equal(vendorOf(on, 'builder'), 'claude');
+  V.markOut('claude', { until: new Date(Date.now() + 3600e3).toISOString(), kind: '5-hour' });
+  assert.equal(vendorOf(on, 'builder'), 'codex');
+  assert.equal(vendorOf(off, 'builder'), 'claude', 'failover off: unchanged');
+  const a = agentArgv({ agent: 'builder-x', project: 'demo', repo, cfg: on });
+  assert.ok(a.includes('codex') && a[a.indexOf('-m') + 1] === 'gpt-x' && !a.includes('opus'), 'the role model stays with its vendor');
+  V.markOut('codex', { until: null, kind: 'usage' });
+  assert.equal(vendorOf(on, 'builder'), 'claude', 'both out: the configured one (the dispatcher holds new work)');
+  V.markBack('codex');
+  V.markOut('claude', { until: new Date(Date.now() - 1000).toISOString() });
+  assert.equal(V.isOut('claude'), false, 'past its reset time');
+  assert.equal(vendorOf(on, 'builder'), 'claude');
+  V.markBack('claude');
+  assert.deepEqual(V.readVendors(), {});
+});

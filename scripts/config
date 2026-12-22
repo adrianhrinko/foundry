@@ -2,7 +2,7 @@
 // Read or change one setting in the repo's .foundry.toml without touching anything else (comments, order, layout).
 //   config get [key]                 e.g. merge.auto · checks.test · base_branch (no key: the effective config as JSON)
 //   config set <key> <value>         strings as-is (quoted for you), true/false, numbers, or a TOML array ["a", "b"]
-//   config preset careful|balanced|hands-off   how hands-off the crew is (merge.auto, plan.critic, autopilot)
+//   config preset careful|balanced|hands-off   how hands-off the crew is (merge.auto, plan.critic, autopilot, vendors.failover)
 // key = name (top level) or section.name. A missing section is appended; the result is validated before saving.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -37,9 +37,9 @@ export function setKey(text, key, value) {
 
 // How hands-off the crew is, as one choice (setup asks it). Each sets all of these keys; /fy:config changes any later.
 export const PRESETS = {
-  careful: { 'merge.auto': 'never', 'plan.critic': 'off', 'autopilot.on': 'false' },          // you approve plans, review and merge everything
-  balanced: { 'merge.auto': 'quick', 'plan.critic': 'full', 'autopilot.on': 'false' },        // quick changes merge themselves; plans get a critic
-  'hands-off': { 'merge.auto': 'quick', 'plan.critic': 'full', 'autopilot.on': 'true' }, // approved specs plan, build and merge themselves (review_paths wait for you)
+  careful: { 'merge.auto': 'never', 'plan.critic': 'off', 'autopilot.on': 'false', 'vendors.failover': 'false' },          // you approve plans, review and merge everything
+  balanced: { 'merge.auto': 'quick', 'plan.critic': 'full', 'autopilot.on': 'false', 'vendors.failover': 'false' },        // quick changes merge themselves; plans get a critic
+  'hands-off': { 'merge.auto': 'quick', 'plan.critic': 'full', 'autopilot.on': 'true', 'vendors.failover': 'true' }, // approved specs plan, build and merge themselves (review_paths wait for you); out of credits → the other vendor
 };
 
 // Keys equal to their default that the file doesn't have yet are left out, so the file stays short.
