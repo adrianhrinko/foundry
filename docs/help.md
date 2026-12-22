@@ -61,7 +61,7 @@ ask for one in words and the lead gives you the command.
 | Command | What it does |
 |---|---|
 | **Setup and crew** | |
-| `/fy:setup` | Once per repo: detects your stack, writes `.foundry.toml`, offers herdr-annotator, starts the crew. |
+| `/fy:setup` | Once per folder, new idea or project in progress: you describe it, it reviews it critically (and for a new idea proposes stacks + architectures to pick from, then scaffolds it), writes `docs/foundry/project.md`, a minimal `.foundry.toml` with one *careful / balanced / hands-off* choice, runs the checks once, proposes the first backlog, offers herdr-annotator, starts the crew. Run it again to redo any part. |
 | `/fy:up` | Starts what's missing: the dispatcher, and the agents features in progress need; opens the board; names your tab `lead`. Running it again changes nothing. |
 | `/fy:down` | Stops the crew (asks first if features are in progress). Worktrees and the board stay. |
 | `/fy:status` | Board, what can move next (in dependency order), crew and the last dispatcher lines, in a few lines. |
@@ -177,6 +177,8 @@ Your answers are recorded as decisions and show up in the review summary.
 ## Files
 
 - `.foundry.toml` (in your repo): settings.
+- `docs/foundry/project.md` (in your repo, from `/fy:setup`): the project brief (users, first version, non-goals, stack,
+  architecture); every crew job and spec interview reads it. `docs/foundry/adr/0001-stack.md`: why this stack.
 - `~/.foundry/<project>/`: `board.json` (backlog and state), `crew.json`, `dispatch.log`, `learnings.md`, `foundry-feedback.md`,
   `features/<slug>/` (spec, plan (waves and a task index), tasks/T<n>.md (one contract each), jobs, runs: check logs, review, evidence, summary, your reviews and the answers).
 - `~/.herdr/worktrees/<repo>/foundry-<slug>`: each feature's worktree (removed after merge).

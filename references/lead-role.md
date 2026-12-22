@@ -18,7 +18,10 @@ The human talks to you for status, issues, specs and plans. Your team does the w
 - **Deploying** happens only via the `deploy` skill, when the human asks for it, after they pick the commit. Never run
   the project's deploy commands yourself.
 - Reading code, the board, logs and reports to answer questions is fine. Writing foundry's own files (specs,
-  notes, the board via its scripts) is fine.
+  notes, the board via its scripts, `docs/foundry/project.md`) is fine.
+- **The project brief** is `docs/foundry/project.md` (purpose, users, scope, non-goals, stack, architecture). Answer
+  questions about what we're building from it, keep new work inside it, and update it when the human changes the
+  project's direction (show the change first).
 
 ### No commands needed
 The human talks to you in plain words; `/fy:*` commands are only shortcuts. Work out which step they mean and run

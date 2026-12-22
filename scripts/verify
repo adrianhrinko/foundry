@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Run every configured check ([checks] in .foundry.toml, in order) in a feature's worktree. No LLM.
 //   verify <slug>
+//   verify --main   (setup: the checks once in the main checkout; evidence in ~/.foundry/<project>/setup/)
 // Checks listed in [lock].checks run under the machine-wide lock [lock].name (shared with /fy:try),
 // so they never collide with an app you are running. All checks run even after a failure.
 // Writes <feature>/runs/evidence.md (+ runs/verify/<check>.log), prints one line, exits 1 on failure.
@@ -11,16 +12,27 @@
 // of those; the line then says "flaky: …" / "base red: …" and the dispatcher tells you.
 import fs from 'node:fs';
 import path from 'node:path';
-import { fail, mainRepo, loadConfig, runMain, slotEnv } from './lib/common.mjs';
+import { fail, mainRepo, loadConfig, runMain, slotEnv, foundryHome } from './lib/common.mjs';
 import { readBoard, feature, featureDir, baseOf } from './lib/store.mjs';
 import { runChecks, runCheck } from './lib/verify.mjs';
 import { withScratchTree } from './lib/scratchtree.mjs';
 
 runMain(async () => {
-  const slug = process.argv[2] || fail('usage: verify <slug>');
+  const slug = process.argv[2] || fail('usage: verify <slug> | verify --main');
   const repo = mainRepo();
   const project = path.basename(repo);
   const cfg = loadConfig(repo);
+  if (slug === '--main') {
+    // /fy:setup: every check once in the main checkout, so a broken command shows up before the crew relies on it.
+    if (!Object.keys(cfg.checks).length) fail('no [checks] configured in .foundry.toml');
+    const dir = path.join(foundryHome(), project, 'setup');
+    const r = await runChecks({ cfg, project, dir: repo, evidence: path.join(dir, 'evidence.md'), logDir: path.join(dir, 'verify'),
+      title: `Verify · main checkout`, what: 'verify main', env: slotEnv(cfg, 0),
+      onCheck: ({ name, code }) => code !== undefined && process.stderr.write(`${name}: ${code === 0 ? '✓' : `✗ (exit ${code})`}\n`) });
+    console.log(`verify main: ${r.line}`);
+    if (!r.pass) process.exitCode = 1;
+    return;
+  }
   const board = readBoard(project), f = feature(board, slug);
   const wt = f.worktree || fail(`feature ${slug} has no worktree`);
   if (!Object.keys(cfg.checks).length) fail('no [checks] configured in .foundry.toml');

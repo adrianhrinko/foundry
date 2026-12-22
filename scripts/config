@@ -2,6 +2,7 @@
 // Read or change one setting in the repo's .foundry.toml without touching anything else (comments, order, layout).
 //   config get [key]                 e.g. merge.auto · checks.test · base_branch (no key: the effective config as JSON)
 //   config set <key> <value>         strings as-is (quoted for you), true/false, numbers, or a TOML array ["a", "b"]
+//   config preset careful|balanced|hands-off   how hands-off the crew is (merge.auto, plan.critic, autopilot)
 // key = name (top level) or section.name. A missing section is appended; the result is validated before saving.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -34,17 +35,43 @@ export function setKey(text, key, value) {
   return lines.join('\n');
 }
 
+// How hands-off the crew is, as one choice (setup asks it). Each sets all of these keys; /fy:config changes any later.
+export const PRESETS = {
+  careful: { 'merge.auto': 'never', 'plan.critic': 'off', 'autopilot.on': 'false' },          // you approve plans, review and merge everything
+  balanced: { 'merge.auto': 'quick', 'plan.critic': 'full', 'autopilot.on': 'false' },        // quick changes merge themselves; plans get a critic
+  'hands-off': { 'merge.auto': 'quick', 'plan.critic': 'full', 'autopilot.on': 'true' }, // approved specs plan, build and merge themselves (review_paths wait for you)
+};
+
+// Keys equal to their default that the file doesn't have yet are left out, so the file stays short.
+export function applyPreset(text, name) {
+  const keys = PRESETS[name] || fail(`unknown preset ${name} (${Object.keys(PRESETS).join(' | ')})`);
+  const defaults = normalizeConfig({});
+  const has = (k) => k.split('.').reduce((o, x) => o?.[x], parseToml(text)) !== undefined;
+  for (const [k, v] of Object.entries(keys)) {
+    if (!has(k) && String(k.split('.').reduce((o, x) => o?.[x], defaults)) === v) continue;
+    text = setKey(text, k, v);
+  }
+  return text;
+}
+
 runMain(() => {
   const [cmd, key, ...rest] = process.argv.slice(2);
   const repo = mainRepo();
   const file = path.join(repo, '.foundry.toml');
+  if (cmd === 'preset') {
+    if (!fs.existsSync(file)) fail('no .foundry.toml here: run /fy:setup first');
+    const next = applyPreset(fs.readFileSync(file, 'utf8'), key);
+    normalizeConfig(parseToml(next));
+    fs.writeFileSync(file, next.endsWith('\n') ? next : `${next}\n`);
+    return console.log(`preset ${key}: ${Object.entries(PRESETS[key]).map(([k, v]) => `${k}=${v}`).join(' ')}`);
+  }
   if (cmd === 'get') {
     const cfg = loadConfig(repo);
     if (!key) return console.log(JSON.stringify(cfg, null, 2));
     const v = key.split('.').reduce((o, k) => o?.[k], cfg);
     return console.log(v === undefined ? '(not set)' : typeof v === 'object' ? JSON.stringify(v) : String(v));
   }
-  if (cmd !== 'set' || !key || !rest.length) fail('usage: config get [key] | config set <key> <value>');
+  if (cmd !== 'set' || !key || !rest.length) fail('usage: config get [key] | config set <key> <value> | config preset careful|balanced|hands-off');
   if (!fs.existsSync(file)) fail('no .foundry.toml here: run /fy:setup first');
   const next = setKey(fs.readFileSync(file, 'utf8'), key, rest.join(' '));
   normalizeConfig(parseToml(next)); // refuse anything that wouldn't load

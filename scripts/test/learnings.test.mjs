@@ -84,3 +84,23 @@ test('job: a build job gets only the learnings for its tasks\' files; learn sort
   assert.match(learn, /\[paths: glob, glob\]/);
   assert.match(learn, /under 12 KB \(now 1 KB\)/);
 });
+
+test('job: docs/foundry/project.md (the project brief) goes into plan, build and review jobs, not fix', () => {
+  const S = path.join(import.meta.dirname, '..');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'foundry-brief-'));
+  const home = path.join(tmp, 'home'), repo = path.join(tmp, 'demo');
+  fs.mkdirSync(path.join(repo, 'docs', 'foundry'), { recursive: true });
+  const sh = (cmd, args) => spawnSync(cmd, args, { cwd: repo, encoding: 'utf8', env: { ...process.env, FOUNDRY_HOME: home } });
+  sh('git', ['init', '-q', '-b', 'main']);
+  fs.writeFileSync(path.join(repo, '.foundry.toml'), '[checks]\ntest = "true"\n');
+  sh(path.join(S, 'board'), ['init', '--project', 'demo']);
+  sh(path.join(S, 'board'), ['feature', 'add', 'f1', '--title', 'F1', '--lane', 'standard', '--project', 'demo']);
+  sh(path.join(S, 'board'), ['feature', 'set', 'f1', `worktree=${repo}`, 'branch=main', 'builder=builder-f1', '--project', 'demo']);
+  const job = (...a) => sh(path.join(S, 'job'), [...a, '--dry']).stdout;
+  assert.doesNotMatch(job('architect', 'plan', 'f1'), /project:/, 'no brief, no line');
+  fs.writeFileSync(path.join(repo, 'docs', 'foundry', 'project.md'), '# Demo\n');
+  for (const j of [job('architect', 'plan', 'f1'), job('builder', 'build', 'f1'), job('reviewer', 'review', 'f1')]) {
+    assert.match(j, /project: .*docs\/foundry\/project\.md \(what we build/);
+  }
+  assert.doesNotMatch(job('builder', 'fix', 'f1', '--inputs', 'x.md'), /project:/);
+});

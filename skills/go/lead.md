@@ -37,7 +37,9 @@ On y: `$F/board feature add <slug> --title "<title>" --lane quick --state ready`
 - Scope first: if the idea holds several capabilities that could ship and be tested separately, propose a split
   before anything else: a numbered list (slug, one line each, build order) and ask. On yes, add the others as ideas
   (`$F/board feature add` + `$F/board note`, as /fy:new does) and continue with the first.
-- Before asking, read what the code already answers.
+- Before asking, read what the code and `docs/foundry/project.md` (if it exists) already answer. Keep the spec inside
+  the project's scope, non-goals and stack; if the idea conflicts with them, say so in one line and ask which wins
+  (a change to the project itself → update `project.md` once the user agrees).
 - Use AskUserQuestion: ≤ 4 questions per round, each with 2-4 options, the recommended one first and marked
   "(Recommended)". Ask about behaviour, edge cases, non-goals and constraints, not implementation.
 - Keep going round by round until nothing material is open, or the user says "enough". Never more than needed.

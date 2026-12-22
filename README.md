@@ -60,7 +60,7 @@ claude plugin install fy@foundry
 Then, in Claude inside your project's Herdr space:
 
 ```
-/fy:setup                 detects your stack, starts the crew, opens the board
+/fy:setup                 describe your idea or project: critique, stack, scaffold, config, crew
 /fy:go "<small change>"   …and wait for "ready for your review"
 ```
 

@@ -23,7 +23,7 @@ nothing needs GitHub.
 6. **Agents never run the app.** No servers, emulators or UI clicking by agents: slow, costly, and it clashes with what
    you run. The app is yours (`/fy:try`); end-to-end suites run as `[checks]` scripts.
 7. **Generic.** Nothing is tuned to a stack. Everything project-specific lives in `.foundry.toml`, detected by
-   `/fy:setup`.
+   `/fy:setup`, and in the project brief `docs/foundry/project.md` that every crew job reads.
 8. **Opt-in for new flow behaviour.** Anything that changes how features move (autopilot, auto-merge, plan critic, merge verify,
    notifications, port slots) is off until you turn it on.
 9. **Quiet.** No global hooks, no telemetry, no settings outside the crew's own. Agents never push.

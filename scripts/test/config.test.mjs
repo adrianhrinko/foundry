@@ -42,3 +42,29 @@ test('[autopilot] is off by default; validates on; an old until key is ignored',
   assert.deepEqual(normalizeConfig({ autopilot: { on: true, until: 'review' } }).autopilot, { on: true });
   assert.throws(() => normalizeConfig({ autopilot: { on: 'yes' } }), /autopilot\] on/);
 });
+
+test('preset: one choice sets merge.auto, plan.critic and autopilot; defaults not yet in the file stay out', () => {
+  fs.writeFileSync(toml, '[checks]\ntest = "true"\n');
+  assert.equal(run('preset', 'careful').status, 0);
+  assert.equal(fs.readFileSync(toml, 'utf8'), '[checks]\ntest = "true"\n', 'careful = the defaults: nothing written');
+  assert.equal(run('preset', 'hands-off').status, 0);
+  assert.equal(run('get', 'autopilot.on').stdout.trim(), 'true');
+  assert.equal(run('get', 'merge.auto').stdout.trim(), 'quick');
+  assert.equal(run('get', 'plan.critic').stdout.trim(), 'full');
+  assert.equal(run('preset', 'careful').status, 0, 'switching back resets the keys the file has');
+  assert.equal(run('get', 'autopilot.on').stdout.trim(), 'false');
+  assert.equal(run('get', 'merge.auto').stdout.trim(), 'never');
+  assert.equal(run('get', 'plan.critic').stdout.trim(), 'off');
+  assert.notEqual(run('preset', 'yolo').status, 0);
+});
+
+test('verify --main runs every check once in the main checkout and fails on a broken one', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'foundry-home-'));
+  fs.writeFileSync(toml, '[checks]\nlint = "true"\ntest = "exit 3"\n');
+  execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'x'], { cwd: repo });
+  const r = spawnSync(`${S}/verify`, ['--main'], { cwd: repo, encoding: 'utf8', env: { ...process.env, FOUNDRY_HOME: home } });
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stdout, /verify main: fail \(lint ✓ test ✗\)/);
+  assert.match(r.stderr, /test: ✗ \(exit 3\)/);
+  assert.ok(fs.existsSync(path.join(home, path.basename(repo), 'setup', 'evidence.md')));
+});
