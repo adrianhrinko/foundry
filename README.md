@@ -9,7 +9,7 @@
   <img alt="MIT" src="https://img.shields.io/badge/license-MIT-3b82f6?style=for-the-badge">
 </p>
 
-<p align="center"><b>You say what to build. A crew of Claude agents builds it, checks it, reviews it.<br>
+<p align="center"><b>You say what to build. A crew of Claude (or Codex) agents builds it, checks it, reviews it.<br>
 You approve what gets built and what gets merged. Everything in between runs by itself.</b></p>
 
 ```
@@ -49,6 +49,7 @@ flowchart LR
 | 🧠 **It learns** | Mistakes become rules the next plan and review use. |
 | 📱 **Try it your way** | One click runs any feature's branch: simulator, real phone, browser, whatever ways your project defines. |
 | 🎚️ **Your autonomy dial** | Review everything, or let small safe changes merge themselves. |
+| 🔀 **Mix your models** | Any crew role can run on Codex instead of Claude, e.g. a Codex builder checked by a Claude reviewer (`[vendors]`). |
 
 ## 🚀 Get started
 
@@ -67,6 +68,7 @@ Then, in Claude inside your project's Herdr space:
 Or skip the commands: tell the lead *"let's add recipe import from a URL"*, answer its questions, say **y** to each next step.
 
 **Needs:** [Herdr](https://herdr.dev) + `hc` · Claude Code · Node ≥ 22 · git · macOS (Linux should work).
+**Codex crew:** optional, [Codex CLI](https://github.com/openai/codex) logged in; then `[vendors] builder = "codex"` in `.foundry.toml` (see `/fy:help`).
 **Review UI:** [herdr-annotator](https://github.com/jakub-tucek/herdr-annotator) (optional, offered by setup, needs Rust).
 
 ## 🧰 Commands
