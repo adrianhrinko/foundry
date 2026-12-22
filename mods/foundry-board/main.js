@@ -48,45 +48,155 @@ function depth(b, f, memo) {
   const open = (f.after || []).map((s) => b.features[s]).filter((p) => p && p.state !== "done");
   return (memo[f.slug] = open.length ? 1 + Math.max(...open.map((p) => depth(b, p, memo))) : 0);
 }
-// An epic's colour: one of the theme's ANSI colours, picked by its name, so it stays the same everywhere.
+// An epic's colour: one of the theme's ANSI colours, by the index the board keeps for it (board.epics, set when the
+// epic is first used: a colour no other epic has); epics not in it get one the same way (epicColors in
+// scripts/lib/store.mjs). epicIndex is refreshed on every reload.
 const EPIC_COLORS = ["ansi4", "ansi5", "ansi6", "ansi2", "ansi3", "ansi1", "ansi12", "ansi13", "ansi14", "ansi10", "ansi11", "ansi9"];
-const epicColor = (t, name) => {
-  let h = 0;
-  for (const c of name) h = (h * 31 + c.charCodeAt(0)) | 0;
-  return t[EPIC_COLORS[Math.abs(h) % EPIC_COLORS.length]] ?? t.accent;
-};
+let epicIndex = {};
+function epicColors(b) {
+  const live = Object.values(b.features).filter((f) => f.epic && f.state !== "dropped")
+    .sort((x, y) => (x.created || "").localeCompare(y.created || "") || x.slug.localeCompare(y.slug));
+  const names = [...new Set(live.map((f) => f.epic))];
+  const out = {};
+  for (const n of names) if (Number.isInteger(b.epics?.[n])) out[n] = b.epics[n];
+  for (const n of names.filter((x) => !(x in out))) {
+    const used = Array(EPIC_COLORS.length).fill(0);
+    for (const i of Object.values(out)) used[i % EPIC_COLORS.length]++;
+    out[n] = used.indexOf(Math.min(...used));
+  }
+  return out;
+}
+const epicColor = (t, name) => t[EPIC_COLORS[(epicIndex[name] ?? 0) % EPIC_COLORS.length]] ?? t.accent;
 
-// The dependency graph's layout: features linked by `after` (either way), one column per layer (a feature sits one
-// column right of its rightmost predecessor; one without predecessors, just left of its first successor), each column ordered by where its predecessors sit (fewer crossings),
-// then epic, then age. Features with no links at all are left out (listed under the graph). Done ones only on request.
-const NODE_W = 210, NODE_H = 66, GAP_X = 90, GAP_Y = 18, PAD = 24;
+// Only the direct predecessors in a dependency list: one another entry already comes after is left out (directDeps
+// in scripts/lib/store.mjs). depsOf(id) → ids.
+function directDeps(list, depsOf) {
+  const memo = {};
+  const ancestors = (id, path = new Set()) => {
+    if (memo[id]) return memo[id];
+    const out = new Set();
+    if (path.has(id)) return out;
+    path.add(id);
+    for (const d of depsOf(id)) { out.add(d); for (const a of ancestors(d, path)) out.add(a); }
+    path.delete(id);
+    return (memo[id] = out);
+  };
+  return list.filter((x) => !list.some((y) => y !== x && ancestors(y).has(x)));
+}
+
+// The dependency graph's layout. Features linked by `after` (direct predecessors only), one band per connected group,
+// stacked top to bottom (open groups first, then bigger, then older). In a band: one column per layer (a feature sits
+// one column right of its rightmost predecessor; one without predecessors, just left of its first successor). An
+// arrow that skips columns runs through a slot of its own in each column it passes, so it never goes behind a card.
+// Columns are ordered to cross as few arrows as possible (barycenter sweeps, best kept), and cards sit level with
+// what they connect to. Features with no links are listed under the graph. Done ones only on request.
+const NODE_W = 210, NODE_H = 66, GAP_X = 90, GAP_Y = 18, PAD = 24, LANE_H = 10, BAND_GAP = 44;
 function graphLayout(b, showDone) {
   const shown = Object.values(b.features).filter((f) => f.state !== "dropped" && (showDone || f.state !== "done"));
   const by = Object.fromEntries(shown.map((f) => [f.slug, f]));
-  const preds = (f) => (f.after || []).filter((s) => by[s]);
-  const linked = new Set();
-  for (const f of shown) for (const p of preds(f)) { linked.add(f.slug); linked.add(p); }
-  const layer = {};
-  const layerOf = (f) => (f.slug in layer ? layer[f.slug] : (layer[f.slug] = preds(f).length ? 1 + Math.max(...preds(f).map((s) => layerOf(by[s]))) : 0));
-  const nodes = shown.filter((f) => linked.has(f.slug));
-  nodes.forEach(layerOf);
-  // A feature nothing comes before sits just left of its first successor, so its arrows don't cross other columns.
-  for (const f of nodes.filter((x) => !preds(x).length)) {
-    const next = nodes.filter((o) => preds(o).includes(f.slug)).map((o) => layer[o.slug]);
-    if (next.length) layer[f.slug] = Math.min(...next) - 1;
+  const all = (s) => (by[s].after || []).filter((p) => by[p]);
+  const preds = Object.fromEntries(shown.map((f) => [f.slug, directDeps(all(f.slug), all)]));
+  const succs = Object.fromEntries(shown.map((f) => [f.slug, []]));
+  for (const f of shown) for (const p of preds[f.slug]) succs[p].push(f.slug);
+  const linked = shown.filter((f) => preds[f.slug].length || succs[f.slug].length);
+  const age = (a, c) => (by[a].epic || "~").localeCompare(by[c].epic || "~") || (by[a].created || "").localeCompare(by[c].created || "");
+  // Connected groups.
+  const group = {}, groups = [];
+  for (const f of linked) {
+    if (f.slug in group) continue;
+    const g = [], todo = [f.slug];
+    group[f.slug] = groups.length;
+    while (todo.length) { const s = todo.pop(); g.push(s); for (const o of [...preds[s], ...succs[s]]) if (!(o in group)) { group[o] = groups.length; todo.push(o); } }
+    groups.push(g);
   }
-  const cols = [];
-  for (const f of nodes) (cols[layerOf(f)] ||= []).push(f);
-  const pos = {};
-  cols.forEach((col, x) => {
-    const bary = (f) => { const ys = preds(f).map((s) => pos[s]?.row ?? 0); return ys.length ? ys.reduce((a, c) => a + c, 0) / ys.length : 0; };
-    col.sort((a, c) => bary(a) - bary(c) || (a.epic || "~").localeCompare(c.epic || "~") || (a.created || "").localeCompare(c.created || ""));
-    col.forEach((f, row) => { pos[f.slug] = { row, x: PAD + x * (NODE_W + GAP_X), y: PAD + row * (NODE_H + GAP_Y) }; });
-  });
-  const edges = nodes.flatMap((f) => preds(f).map((s) => ({ from: s, to: f.slug, met: by[s].state === "done" })));
-  const rows = Math.max(0, ...cols.map((c) => c.length));
-  return { nodes, pos, edges, loose: shown.filter((f) => !linked.has(f.slug)),
-    w: PAD * 2 + cols.length * NODE_W + Math.max(0, cols.length - 1) * GAP_X, h: PAD * 2 + rows * NODE_H + Math.max(0, rows - 1) * GAP_Y };
+  const open = (g) => g.some((s) => by[s].state !== "done");
+  const oldest = (g) => g.map((s) => by[s].created || "").sort()[0] || "";
+  groups.sort((a, c) => open(c) - open(a) || c.length - a.length || oldest(a).localeCompare(oldest(c)));
+
+  const pos = {}, edges = [], bands = [];
+  let top = PAD, w = 0;
+  for (const g of groups) {
+    // Layers.
+    const layer = {};
+    const layerOf = (s) => (s in layer ? layer[s] : (layer[s] = preds[s].length ? 1 + Math.max(...preds[s].map(layerOf)) : 0));
+    g.forEach(layerOf);
+    for (const s of g.filter((x) => !preds[x].length)) layer[s] = Math.min(...succs[s].map((o) => layer[o])) - 1;
+    // Items per column: cards, and a lane slot for each arrow in each column it skips.
+    const cols = [], up = {}, down = {}, h = {}, chains = [];
+    const put = (id, l, height) => { (cols[l] ||= []).push(id); h[id] = height; up[id] = []; down[id] = []; };
+    for (const s of g) put(s, layer[s], NODE_H);
+    for (const s of g) for (const p of preds[s]) {
+      let prev = p; const chain = [p];
+      for (let l = layer[p] + 1; l < layer[s]; l++) { const id = `${p}>${s}@${l}`; put(id, l, LANE_H); down[prev].push(id); up[id].push(prev); chain.push(id); prev = id; }
+      down[prev].push(s); up[s].push(prev); chain.push(s);
+      chains.push({ chain, met: by[p].state === "done" });
+    }
+    for (let l = 0; l < cols.length; l++) cols[l] ||= [];
+    // Order: start by epic and age, then sweep down and up by the mean position of neighbours; keep the order with
+    // the fewest crossings.
+    const rank = {};
+    const setRanks = () => cols.forEach((c) => c.forEach((id, i) => { rank[id] = i; }));
+    const sortBy = (c, nb) => {
+      const key = Object.fromEntries(c.map((id) => { const xs = nb[id].map((o) => rank[o]); return [id, xs.length ? xs.reduce((a, x) => a + x, 0) / xs.length : rank[id]]; }));
+      c.sort((a, x) => key[a] - key[x] || rank[a] - rank[x]);
+      c.forEach((id, i) => { rank[id] = i; });
+    };
+    const crossings = () => {
+      let n = 0;
+      for (const c of cols) {
+        const es = c.flatMap((id) => down[id].map((o) => [rank[id], rank[o]]));
+        for (let i = 0; i < es.length; i++) for (let j = i + 1; j < es.length; j++) if ((es[i][0] - es[j][0]) * (es[i][1] - es[j][1]) < 0) n++;
+      }
+      return n;
+    };
+    cols.forEach((c) => c.sort((a, x) => (by[a] && by[x] ? age(a, x) : by[a] ? -1 : by[x] ? 1 : 0)));
+    setRanks();
+    let best = cols.map((c) => [...c]), fewest = crossings();
+    for (let i = 0; i < 8 && fewest; i++) {
+      if (i % 2 === 0) for (let l = 1; l < cols.length; l++) sortBy(cols[l], up);
+      else for (let l = cols.length - 2; l >= 0; l--) sortBy(cols[l], down);
+      const n = crossings();
+      if (n < fewest) { fewest = n; best = cols.map((c) => [...c]); }
+    }
+    best.forEach((c, l) => { cols[l] = c; });
+    setRanks();
+    // Heights: stack each column, then pull items level with their neighbours (left to right, then back), never
+    // overlapping and keeping the order.
+    const y = {};
+    cols.forEach((c) => { let at = 0; for (const id of c) { y[id] = at; at += h[id] + GAP_Y; } });
+    const mid = (id) => y[id] + h[id] / 2;
+    const level = (c, nb) => {
+      let floor = -Infinity;
+      for (const id of c) {
+        const xs = nb[id].map(mid);
+        const want = xs.length ? xs.reduce((a, x) => a + x, 0) / xs.length - h[id] / 2 : y[id];
+        y[id] = Math.max(want, floor);
+        floor = y[id] + h[id] + GAP_Y;
+      }
+    };
+    for (let i = 0; i < 2; i++) {
+      for (let l = 1; l < cols.length; l++) level(cols[l], up);
+      for (let l = cols.length - 2; l >= 0; l--) level(cols[l], down);
+    }
+    const ids = cols.flat(), minY = Math.min(...ids.map((id) => y[id]));
+    const bottom = Math.max(...ids.map((id) => y[id] + h[id])) - minY;
+    const xOf = (id) => PAD + (by[id] ? layer[id] : Number(id.split("@").at(-1))) * (NODE_W + GAP_X);
+    for (const s of g) pos[s] = { x: xOf(s), y: top + y[s] - minY };
+    for (const { chain, met } of chains) {
+      // Points: out of the predecessor, across each lane slot, into the successor.
+      const at = (id) => top + mid(id) - minY;
+      const pts = [[xOf(chain[0]) + NODE_W, at(chain[0])]];
+      for (const id of chain.slice(1, -1)) pts.push([xOf(id), at(id)], [xOf(id) + NODE_W, at(id)]);
+      const to = chain.at(-1);
+      pts.push([xOf(to) - 7, at(to)]);
+      edges.push({ to, met, pts, head: [xOf(to), at(to)] });
+    }
+    bands.push({ y: top, h: bottom });
+    w = Math.max(w, cols.length * NODE_W + Math.max(0, cols.length - 1) * GAP_X);
+    top += bottom + BAND_GAP;
+  }
+  return { nodes: shown.filter((f) => f.slug in pos), pos, edges, bands, loose: shown.filter((f) => !(f.slug in pos)),
+    w: PAD * 2 + w, h: groups.length ? top - BAND_GAP + PAD : 0 };
 }
 // A running merge (scripts/merge writes ~/.foundry/<p>/merge-<slug>.json): "test (4/5) · 1m40s".
 const elapsed = (iso) => { const s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000)); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`; };
@@ -131,6 +241,7 @@ export default class FoundryBoard extends View {
 
   async reload(cx) {
     this.board = parse(await readTextFile(`${this.dir}/board.json`), null);
+    epicIndex = this.board ? epicColors(this.board) : {};
     this.crew = parse(await readTextFile(`${this.dir}/crew.json`), {});
     this.app = parse(await readTextFile(`${this.dir}/app.json`), null);
     const toml = (await readTextFile(`${this.repo}/.foundry.toml`)) ?? "";
@@ -359,16 +470,22 @@ export default class FoundryBoard extends View {
           .when(Boolean(f.epic), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(epicColor(t, f.epic)).child(f.epic)))));
   }
 
-  // Arrows from each feature to the ones that come after it: solid while it still blocks them, dashed once merged.
+  // Arrows from each feature to the ones that come after it (direct predecessors only): solid while it still blocks
+  // them, dashed once merged. A curve between columns; straight across a lane slot it passes.
   graphEdges(g, t) {
     const open = PathBuilder.stroke(1.5), met = PathBuilder.stroke(1.2).dash_array([4, 4]), heads = PathBuilder.fill();
     const any = [false, false], headed = new Set(); // one head per target: overlapping triangles cancel out when filled
     for (const e of g.edges) {
-      const a = g.pos[e.from], c = g.pos[e.to];
-      const x1 = a.x + NODE_W, y1 = a.y + NODE_H / 2, x2 = c.x - 7, y2 = c.y + NODE_H / 2, mid = (x1 + x2) / 2;
-      (e.met ? met : open).move_to(x1, y1).cubic_bezier_to(x2, y2, mid, y1, mid, y2);
+      const b = e.met ? met : open, p = e.pts;
+      b.move_to(p[0][0], p[0][1]);
+      for (let i = 1; i < p.length; i++) {
+        const [x1, y1] = p[i - 1], [x2, y2] = p[i];
+        if (i % 2 === 0) b.line_to(x2, y2); // across a lane slot
+        else { const mid = (x1 + x2) / 2; b.cubic_bezier_to(x2, y2, mid, y1, mid, y2); }
+      }
       any[e.met ? 1 : 0] = true;
-      if (!headed.has(e.to)) heads.add_polygon([[c.x, y2], [x2, y2 - 4.5], [x2, y2 + 4.5]], true);
+      const [hx, hy] = e.head;
+      if (!headed.has(e.to)) heads.add_polygon([[hx, hy], [hx - 7, hy - 4.5], [hx - 7, hy + 4.5]], true);
       headed.add(e.to);
     }
     const layer = (b, color) => globalThis.window.paint_path(b.build(), color).absolute().top(0).left(0).size_full();
@@ -384,6 +501,7 @@ export default class FoundryBoard extends View {
     return v_flex().flex_1().min_h(0)
       .child(div().id("graph").flex_1().min_h(0).overflow_scrollbar()
         .child(div().relative().w(g.w).h(g.h)
+          .children(g.bands.slice(1).map((band, i) => div().id(`band-${i}`).absolute().left(PAD).top(band.y - BAND_GAP / 2).w(g.w - PAD * 2).h(1).bg(t.border)))
           .children(this.graphEdges(g, t))
           .children(g.nodes.map((f) => this.graphNode(f, t, g.pos[f.slug])))))
       .when(Boolean(loose), (e) => e.child(div().flex_none().px(14).py(8).border_t(1).border_color(t.border).text_size(12).text_color(t.dim).child(loose)));
@@ -504,10 +622,11 @@ export default class FoundryBoard extends View {
   // One task in detail: where it stands, then its contract (the same as its tasks/<id>.md).
   taskMarkdown(f, id) {
     const x = f.tasks[id], c = x.contract || {};
+    const deps = directDeps(c.depends_on || [], (d) => f.tasks[d]?.contract?.depends_on || []);
     const list = (label, xs, code) => xs?.length ? [`**${label}**`, ...xs.map((v) => `- ${code ? `\`${v}\`` : v}`), ""] : [];
     const status = [TASK_STATE[x.state]?.[1] ?? x.state, x.round ? `${x.round} fix round${x.round > 1 ? "s" : ""}` : null,
       x.escalations ? `${x.escalations} escalation${x.escalations > 1 ? "s" : ""}` : null, x.sha ? `commit \`${x.sha}\`` : null,
-      c.depends_on?.length ? `after ${c.depends_on.join(", ")}` : null].filter(Boolean).join(" · ");
+      deps.length ? `after ${deps.join(", ")}` : null].filter(Boolean).join(" · ");
     return [`## ${id} · ${x.title}`, "", status, "", ...(x.note ? [`> ${x.note}`, ""] : []),
       ...list("Acceptance criteria", c.criteria), ...list("Acceptance commands", c.acceptance, true),
       ...list("Files", c.files, true), ...list("Must be wired into", c.wiring, true), ...list("Tests it may not change", c.frozen, true)].join("\n");

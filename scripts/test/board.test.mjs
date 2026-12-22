@@ -186,3 +186,31 @@ test('plan: warnings only (lint-only acceptance, > 10 tasks) still write the pla
   assert.match(p.err, /11 tasks, over this project's 10 \(\[plan\] max_tasks\): split into features/);
   assert.ok(p.out.endsWith('plan.md'));
 });
+
+test('epics: a new epic gets a colour no other epic on the board has; kept once given', () => {
+  for (const [i, e] of ['alpha', 'beta', 'gamma'].entries()) {
+    assert.equal(run('feature', 'add', `ep-${i}`, '--title', `E${i}`, '--epic', e).code, 0);
+  }
+  const first = read().epics;
+  for (const e of ['alpha', 'beta', 'gamma']) assert.ok(Number.isInteger(first[e]), `${e} has a colour`);
+  assert.equal(new Set(Object.values(first)).size, Object.keys(first).length, 'every epic its own colour');
+  assert.equal(run('feature', 'set', 'ep-0', 'epic=delta').code, 0); // alpha has no feature now
+  const next = read().epics;
+  assert.equal(next.beta, first.beta, 'existing epics keep their colour');
+  const others = Object.entries(next).filter(([n]) => n !== 'delta' && n !== 'alpha').map(([, i]) => i);
+  assert.ok(!others.includes(next.delta), 'delta differs from the epics still on the board');
+});
+
+test('directDeps: only direct predecessors are shown (plan and task files); stored lists stay as written', async () => {
+  const { directDeps } = await import('../lib/store.mjs');
+  const deps = { T1: [], T2: ['T1'], T3: ['T1', 'T2'], T4: ['T1', 'T2', 'T3'] };
+  assert.deepEqual(directDeps(deps.T4, (d) => deps[d]), ['T3']);
+  assert.deepEqual(directDeps(['T1', 'T9'], (d) => deps[d] || []), ['T1', 'T9'], 'unrelated ones stay');
+  assert.equal(run('feature', 'add', 'chain', '--title', 'Chain').code, 0);
+  for (const [id, d] of Object.entries(deps)) assert.equal(run('task', 'add', 'chain', id, '--title', id, '--contract', JSON.stringify({ depends_on: d })).code, 0);
+  assert.equal(run('plan', 'chain').code, 0);
+  const dir = path.join(home, 'demo', 'features', 'chain');
+  assert.match(fs.readFileSync(path.join(dir, 'plan.md'), 'utf8'), /\[T4 · T4\]\(tasks\/T4\.md\) · after T3\n/);
+  assert.match(fs.readFileSync(path.join(dir, 'tasks', 'T4.md'), 'utf8'), /feature: Chain · after T3\n/);
+  assert.deepEqual(read().features.chain.tasks.T4.contract.depends_on, ['T1', 'T2', 'T3']);
+});

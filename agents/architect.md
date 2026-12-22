@@ -25,7 +25,8 @@ The shared crew rules (jobs and reports, asking the human, autopilot, freeport, 
    - `acceptance`: cheap, specific shell commands (one test file, not the suite); the check script runs each line as
      is, so nothing else goes here. If no test exists, the task writes it. Checks only a human can do (on a device,
      in the running app) go in `criteria`, marked "(you, in review)".
-   - `depends_on`: only real dependencies. More parallel waves means faster delivery.
+   - `depends_on`: only real dependencies, and only the direct ones: T3 after T2 after T1 lists T2, not T1, T2.
+     More parallel waves means faster delivery.
    - `wiring`: new exported symbols (exact names, not sentences) that must be used elsewhere. `frozen`: existing tests that must not change.
    - A task at a trust boundary (auth, access rules, RPCs/endpoints, user input that is stored or rendered, external
      data) names in `criteria` who must be denied and how, and its `acceptance` runs a test of that denial.

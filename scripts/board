@@ -30,7 +30,7 @@ import { fail, mainRepo, loadConfig, runMain } from './lib/common.mjs';
 import {
   FEATURE_STATES, TASK_STATES, FEATURE_KEYS, TASK_KEYS, boardFile, projectDir, featureDir, newBoard, newFeature, newTask,
   readBoard, writeBoard, withBoard, feature, task, assign, waves, writePlan, appendInbox, checkPlan,
-  blockers, blockerText, checkDeps, depth, successors,
+  blockers, blockerText, checkDeps, depth, successors, epicColors,
 } from './lib/store.mjs';
 import { parseReport, reportProblem, REPORT_FORMATS } from './lib/rules.mjs';
 
@@ -102,7 +102,7 @@ runMain(() => {
         if (f.state === 'ready') f.ready_since = now();
         if (opt.after) assign(f, [`after=${opt.after}`], FEATURE_KEYS, FEATURE_STATES);
         if (opt.epic) f.epic = opt.epic;
-        withBoard(project, (b) => { if (b.features[slug]) fail(`feature ${slug} exists`); b.features[slug] = f; checkDeps(b); });
+        withBoard(project, (b) => { if (b.features[slug]) fail(`feature ${slug} exists`); b.features[slug] = f; checkDeps(b); if (f.epic) b.epics = { ...b.epics, ...epicColors(b) }; });
         for (const d of ['runs', 'jobs']) fs.mkdirSync(path.join(featureDir(project, slug), d), { recursive: true });
         if (f.state === 'ready') appendInbox(project, { from: 'board', line: `ready ${slug}` });
         return console.log(featureDir(project, slug));
@@ -112,6 +112,7 @@ runMain(() => {
           const f = feature(b, slug), was = f.state;
           assign(f, pairs, FEATURE_KEYS, FEATURE_STATES);
           checkDeps(b);
+          if (f.epic) b.epics = { ...b.epics, ...epicColors(b) }; // a new epic gets a colour no other epic has
           // Queuing is where the dependency guard bites (scripts/start asks about building on a feature in review).
           if (f.state === 'queued' && was !== 'queued') {
             const bl = blockers(b, f);

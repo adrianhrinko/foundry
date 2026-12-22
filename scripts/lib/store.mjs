@@ -214,20 +214,56 @@ export function overlaps(f, a, b) {
   return fa.some((x) => fb.some((y) => x === y || x.startsWith(y.replace(/\/?$/, '/')) || y.startsWith(x.replace(/\/?$/, '/'))));
 }
 
+// Only the direct predecessors in a dependency list: one that another entry already comes after is left out
+// (T3 after T1, T2 with T2 after T1 → T2). For showing; stored lists stay as written. depsOf(id) → ids.
+export function directDeps(list, depsOf) {
+  const memo = {};
+  const ancestors = (id, path = new Set()) => {
+    if (memo[id]) return memo[id];
+    const out = new Set();
+    if (path.has(id)) return out; // a cycle: refused elsewhere (checkDeps, waves)
+    path.add(id);
+    for (const d of depsOf(id)) { out.add(d); for (const a of ancestors(d, path)) out.add(a); }
+    path.delete(id);
+    return (memo[id] = out);
+  };
+  return list.filter((x) => !list.some((y) => y !== x && ancestors(y).has(x)));
+}
+const taskDeps = (f, id) => directDeps(f.tasks[id].contract.depends_on, (d) => f.tasks[d]?.contract.depends_on || []);
+
+// Epic colours: an index into the board's palette (EPIC_COLORS colours, mods/foundry-board), kept in b.epics so an
+// epic keeps its colour. A new epic takes one no epic on the board has (the least used once all are taken); entries
+// of epics no feature has any more don't count. The board mod picks colours the same way for epics not in b.epics.
+export const EPIC_COLORS = 12;
+export function epicColors(b) {
+  const live = Object.values(b.features).filter((f) => f.epic && f.state !== 'dropped')
+    .sort((x, y) => (x.created || '').localeCompare(y.created || '') || x.slug.localeCompare(y.slug));
+  const names = [...new Set(live.map((f) => f.epic))];
+  const out = {};
+  for (const n of names) if (Number.isInteger(b.epics?.[n])) out[n] = b.epics[n];
+  for (const n of names.filter((x) => !(x in out))) {
+    const used = Array(EPIC_COLORS).fill(0);
+    for (const i of Object.values(out)) used[i % EPIC_COLORS]++;
+    out[n] = used.indexOf(Math.min(...used));
+  }
+  return out;
+}
+
 // plan.md: the waves and an index of the tasks; each task's contract is its own file, tasks/<id>.md.
 export function renderPlan(f) {
   const L = [`# Plan · ${f.title}`, '', `lane: ${f.lane} · tasks: ${Object.keys(f.tasks).length}`, ''];
   waves(f).forEach((w, i) => L.push(`wave ${i + 1}: ${w.join(', ')}`));
   L.push('');
   for (const [id, t] of Object.entries(f.tasks)) {
-    L.push(`- [${id} · ${t.title}](tasks/${id}.md)${t.contract.depends_on.length ? ` · after ${t.contract.depends_on.join(', ')}` : ''}`);
+    const deps = taskDeps(f, id);
+    L.push(`- [${id} · ${t.title}](tasks/${id}.md)${deps.length ? ` · after ${deps.join(', ')}` : ''}`);
   }
   return L.join('\n') + '\n';
 }
 
 export function renderTask(f, id) {
-  const t = f.tasks[id], c = t.contract;
-  const L = [`# ${id} · ${t.title}`, '', `feature: ${f.title}${c.depends_on.length ? ` · after ${c.depends_on.join(', ')}` : ''}`];
+  const t = f.tasks[id], c = t.contract, deps = taskDeps(f, id);
+  const L = [`# ${id} · ${t.title}`, '', `feature: ${f.title}${deps.length ? ` · after ${deps.join(', ')}` : ''}`];
   const list = (label, xs, code) => { if (xs?.length) L.push('', `## ${label}`, '', ...xs.map((x) => `- ${code ? `\`${x}\`` : x}`)); };
   list('Acceptance criteria', c.criteria);
   list('Acceptance commands', c.acceptance, true);
