@@ -1,6 +1,7 @@
 ---
 name: setup
 description: Set foundry up in this folder (new idea, project in progress, or re-setup) - brief, critical review, stack, scaffold, config, first backlog, crew. Use only when the user types /fy:setup.
+argument-hint: "[describe your idea or project]"
 disable-model-invocation: true
 ---
 `$F` = `${CLAUDE_PLUGIN_ROOT}/scripts`. Be terse: ≤ 3 lines per message plus what a step shows. foundry is
@@ -11,15 +12,25 @@ commands in the repo yourself (scaffold, config, first commit) - only after the 
 - **new**: no git repo, or a repo with no source code yet (only README/LICENSE/docs/dotfiles).
 - **existing**: source code, no `.foundry.toml`.
 - **re-setup**: `.foundry.toml` exists → go to § Re-setup.
-Say the case in one line.
+Name the case in the § 1 question (don't send it as a separate message).
 
 ## 1. Brief
-- **existing**: first map the repo with one Explore subagent (paths and facts only): what it does, stack and versions,
-  structure, data and auth, external services, tests, CI, deploy, what looks unfinished. Keep it, don't show it yet.
-- Ask once, free text (not AskUserQuestion):
-  `Describe the project: what it does, who it's for, the must-haves for a first version, constraints (platforms,
-  budget, hosting, privacy, team, deadline), and the stack you'd like if you have one.`
-  For **existing** add: `what's built, what's next, and anything you want changed.`
+- If "$ARGUMENTS" already describes the project, that is the brief: skip the question below.
+- Otherwise ask for it **before anything else** (no Explore, no detection output first). The question is the whole
+  message, then end your turn and wait for the reply:
+  ```
+  foundry setup · <case>
+  Describe the project in your own words:
+  - what it does and who it's for
+  - must-haves for a first version
+  - constraints (platforms, budget, hosting, privacy, team, deadline)
+  - the stack you'd like, if you have one
+  ```
+  For **existing** add the line `- what's built, what's next, and anything you want changed`.
+  Free text, not AskUserQuestion. A one-line reply is fine: § 2 asks about the gaps.
+- **existing**: after the reply, map the repo with one Explore subagent (paths and facts only): what it does, stack
+  and versions, structure, data and auth, external services, tests, CI, deploy, what looks unfinished. Keep it, don't
+  show it.
 
 ## 2. Critical review
 Think like a sceptical senior engineer, not a cheerleader. Show, in ≤ 15 lines:
