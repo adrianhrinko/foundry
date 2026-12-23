@@ -12,21 +12,26 @@ const { graphLayout, epicColors, NODE_W, NODE_H } = new Function(
 const feat = (slug, after = [], extra = {}) => ({ slug, title: slug, state: 'idea', after, created: `2026-12-01T00:00:${String(slug.length).padStart(2, '0')}Z`, ...extra });
 const board = (...fs) => ({ features: Object.fromEntries(fs.map((f) => [f.slug, f])) });
 
-// Two groups: a → b → c plus a → c (implied, so not drawn) and a → d → e → f with b → f (skips two columns);
-// x → y on its own; z linked to nothing.
-const b = board(feat('a'), feat('b', ['a']), feat('c', ['b', 'a']), feat('d', ['a']), feat('e', ['d']), feat('f', ['e', 'b']),
-  feat('x'), feat('y', ['x']), feat('z'));
+// Epic "core": a → b → c plus a → c (implied, so not drawn) and a → d → e → f with b → f (skips two columns);
+// epic "ui": x → y, y also after c (across epics), and w linked to nothing; no epic: z linked to nothing.
+const core = { epic: 'core' }, ui = { epic: 'ui' };
+const b = board(feat('a', [], core), feat('b', ['a'], core), feat('c', ['b', 'a'], core), feat('d', ['a'], core), feat('e', ['d'], core),
+  feat('f', ['e', 'b'], core), feat('x', [], ui), feat('y', ['x', 'c'], ui), feat('w', [], ui), feat('z'));
 
-test('graph: one band per connected group, implied arrows left out, loose features listed', () => {
+test('graph: one band per epic with every feature, linked or not; no epic last; implied arrows left out', () => {
   const g = graphLayout(b, false);
-  assert.equal(g.bands.length, 2);
-  assert.deepEqual(g.loose.map((f) => f.slug), ['z']);
-  assert.equal(g.edges.length, 7);
+  assert.deepEqual(g.bands.map((x) => x.epic), ['core', 'ui', null]);
+  assert.deepEqual(g.nodes.map((f) => f.slug).sort(), ['a', 'b', 'c', 'd', 'e', 'f', 'w', 'x', 'y', 'z']);
+  assert.equal(g.edges.length, 8);
   assert.ok(!g.edges.some((e) => e.to === 'c' && Math.abs(e.pts[0][0] - (g.pos.a.x + NODE_W)) < 1), 'a → c is implied by a → b → c');
   const band = (s) => g.bands.findIndex((x) => g.pos[s].y >= x.y && g.pos[s].y + NODE_H <= x.y + x.h);
-  for (const s of ['a', 'b', 'c', 'd', 'e', 'f']) assert.equal(band(s), 0, `${s} in the first band`);
-  for (const s of ['x', 'y']) assert.equal(band(s), 1, `${s} in its own band`);
-  assert.ok(g.bands[1].y >= g.bands[0].y + g.bands[0].h, 'bands don\'t overlap');
+  for (const s of ['a', 'b', 'c', 'd', 'e', 'f']) assert.equal(band(s), 0, `${s} in the core band`);
+  for (const s of ['x', 'y', 'w']) assert.equal(band(s), 1, `${s} in the ui band`);
+  assert.equal(band('z'), 2, 'z in the no-epic band');
+  for (let i = 1; i < g.bands.length; i++) assert.ok(g.bands[i].y >= g.bands[i - 1].y + g.bands[i - 1].h, 'bands don\'t overlap');
+  assert.ok(g.pos.y.x > g.pos.c.x, 'an arrow across epics still points right');
+  assert.equal(g.pos.w.x, g.pos.z.x, 'unlinked features sit in the first column');
+  assert.equal(g.pos.w.x, g.pos.a.x);
 });
 
 test('graph: no overlapping cards, no arrow behind a card, an arrow that skips columns gets a lane', () => {
