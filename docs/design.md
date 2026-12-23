@@ -68,6 +68,8 @@ still open → you. The prep state lives in `f.prep` (plan · research · critic
 agent is restarted like any other. In every job, agents take their recommended option instead of asking and record it
 with `board decision`. It then merges any approved, green feature except `review_paths` (the same rule as a feature
 with auto-merge on; only the blanket `[merge] auto` policy keeps the extra guardrails).
+`[autopilot] from = "ready"` skips the prep: specced features stay yours to plan and approve, and autopilot only
+starts Ready features and merges them.
 
 **Lanes** (chosen at triage): *quick* (≤ ~100 lines, one area, no new data model/API/auth): no spec, the lead writes one
 contract, one "y". *standard*: short interview, architect plan. *full*: full interview, ADR, research when needed.

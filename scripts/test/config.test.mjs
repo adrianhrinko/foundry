@@ -38,9 +38,11 @@ test('[plan] critic is off by default and only takes off, full or all', () => {
 });
 
 test('[autopilot] is off by default; validates on; an old until key is ignored', () => {
-  assert.deepEqual(normalizeConfig({}).autopilot, { on: false });
-  assert.deepEqual(normalizeConfig({ autopilot: { on: true, until: 'review' } }).autopilot, { on: true });
+  assert.deepEqual(normalizeConfig({}).autopilot, { on: false, from: 'specced' });
+  assert.deepEqual(normalizeConfig({ autopilot: { on: true, until: 'review' } }).autopilot, { on: true, from: 'specced' });
+  assert.deepEqual(normalizeConfig({ autopilot: { on: true, from: 'ready' } }).autopilot, { on: true, from: 'ready' });
   assert.throws(() => normalizeConfig({ autopilot: { on: 'yes' } }), /autopilot\] on/);
+  assert.throws(() => normalizeConfig({ autopilot: { from: 'idea' } }), /autopilot\] from/);
 });
 
 test('preset: one choice sets merge.auto, plan.critic and autopilot; defaults not yet in the file stay out', () => {

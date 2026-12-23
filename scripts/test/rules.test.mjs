@@ -473,6 +473,15 @@ test('autopilot starts Ready features even with auto_start off', () => {
   assert.deepEqual(kinds(reconcile(b, ctx({ autoStart: false, autopilot: true }))), ['builder-r:build:r']);
 });
 
+test('autopilot from ready: specced features wait for the lead; Ready ones still start', () => {
+  const b = prepBoard('a');
+  assert.deepEqual(prepJobs(reconcile(b, auto({ autopilotPlans: false }))), []);
+  assert.equal(b.features.a.state, 'specced');
+  const r = board(['r', ['T1']]);
+  r.features.r.state = 'ready';
+  assert.deepEqual(kinds(reconcile(r, ctx({ autoStart: false, autopilot: true, autopilotPlans: false }))), ['builder-r:build:r']);
+});
+
 test('autopilot report grammar', () => {
   assert.deepEqual(parseReport('needs-research a: untried API'), { kind: 'needs-research', slug: 'a', why: 'untried API' });
   assert.deepEqual(parseReport('researched a: caveats → /r.md'), { kind: 'researched', slug: 'a', verdict: 'caveats' });

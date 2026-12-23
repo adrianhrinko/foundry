@@ -1,7 +1,7 @@
 // Dispatcher rules. Pure: they mutate the board passed in and return actions; the dispatcher executes them.
 //   applyEvent(b, ev, ctx) → actions     one report or internal event
 //   reconcile(b, ctx)      → actions     level-triggered: start whatever the board says is due
-// ctx: { maxRounds, maxParallel, autoStart, autopilot, now (ms, default Date.now()), head(slug) → sha, mergePolicy (cfg.merge), diffStat(slug) → {lines, files} | null }
+// ctx: { maxRounds, maxParallel, autoStart, autopilot, autopilotPlans (autopilot also plans specced features; [autopilot] from), now (ms, default Date.now()), head(slug) → sha, mergePolicy (cfg.merge), diffStat(slug) → {lines, files} | null }
 // The crew is per feature and started on demand: builder-<slug>, reviewer-<slug>, architect-<slug> (a job sent to an
 // agent that isn't running starts it, with the job as its first message).
 // Actions: {do:'start', slug, agent} (worktree + own Herdr space + builder with its build job) · {do:'job', agent, role, kind, slug, args}
@@ -398,8 +398,8 @@ export function reconcile(b, ctx) {
   const prio = {}, byPrio = (x, y) => rank(b, x, prio) - rank(b, y, prio);
 
   // Autopilot: approved specs (specced, not on hold) go to the architect without the lead, by priority then oldest; as many
-  // prepare at once as builders may run.
-  if (ctx.autopilot) {
+  // prepare at once as builders may run. Not with [autopilot] from = "ready": specced features are yours to plan.
+  if (ctx.autopilot && (ctx.autopilotPlans ?? true)) {
     let prepping = live.filter((x) => x.prep && ['planning', 'researching'].includes(x.state)).length;
     for (const f of live.filter((x) => x.state === 'specced' && !x.on_hold).sort((x, y) => byPrio(x, y) || (x.created || '').localeCompare(y.created || ''))) {
       if (prepping >= ctx.maxParallel) break;

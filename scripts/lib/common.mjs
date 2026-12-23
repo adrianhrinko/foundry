@@ -113,6 +113,8 @@ export function loadConfig(repo) {
 //             plan, plan critic (stands in for your approval), Ready, start, merge once review and checks pass
 //             (only [merge] review_paths still wait for you). Agents take their recommended option instead of
 //             asking you and record it as a decision. Real stops still come to you.
+//             from = "specced"   "ready": autopilot leaves specced features to you (you plan and approve them);
+//             it starts Ready ones and merges them as above
 //   [notify]  desktop = false   true: a desktop notification when you're needed (macOS, or notify-send on Linux)
 //             command = ""      run with the text in env FOUNDRY_MESSAGE (and FOUNDRY_PROJECT), e.g. a push to your phone
 export function normalizeConfig(raw) {
@@ -215,8 +217,9 @@ export function normalizeConfig(raw) {
   cfg.codex = { writable: [], ...(raw.codex || {}) };
   if (!(Array.isArray(cfg.codex.writable) && cfg.codex.writable.every((x) => typeof x === 'string' && /^(\/|~\/)/.test(x)))) fail('.foundry.toml: [codex] writable must be a list of absolute or ~/ paths');
   // [autopilot]: off by default; approved specs go on to Ready and start by themselves (lib/rules.mjs).
-  cfg.autopilot = { on: raw.autopilot?.on ?? false }; // an old `until` key is ignored: autopilot always goes on to merged
+  cfg.autopilot = { on: raw.autopilot?.on ?? false, from: raw.autopilot?.from ?? 'specced' }; // an old `until` key is ignored: autopilot always goes on to merged
   if (typeof cfg.autopilot.on !== 'boolean') fail('.foundry.toml: [autopilot] on must be true or false');
+  if (!['specced', 'ready'].includes(cfg.autopilot.from)) fail('.foundry.toml: [autopilot] from must be "specced" or "ready"');
   return cfg;
 }
 

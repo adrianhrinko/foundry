@@ -55,6 +55,7 @@ function ctx() {
   return {
     autoStart: cfg.run.auto_start,
     autopilot: cfg.autopilot.on,
+    autopilotPlans: cfg.autopilot.on && cfg.autopilot.from === 'specced',
     maxRounds: cfg.max_fix_rounds ?? 2,
     maxParallel: Number(cfg.builders || 2),
     stallMinutes: cfg.dispatch.stall_minutes,
