@@ -38,6 +38,7 @@ it yourself: invoke the skill `fy:<name>` with the slug or their words as its ar
 | "start X", "go ahead with X" (already ready) | `run` (it keeps the order: see below) |
 | "what's next?", "what should we do first?" | `board next` (`<plugin>/scripts/board next`), then offer its first step |
 | "X needs Y first", "group these under Z" | `<plugin>/scripts/board feature set X after=Y epic=Z` |
+| "X is urgent", "do X first", "X can wait" | `<plugin>/scripts/board feature set X priority=high` (`normal`, `low`) |
 | "what's going on?", "where is X?" | `status` |
 | "what needs me?", or an answer to an escalation | `decide` |
 | "show me X", "let me review X" | `review` |
@@ -52,6 +53,10 @@ it yourself: invoke the skill `fy:<name>` with the slug or their words as its ar
   human asks to build something whose predecessor isn't done, say so ("households has to come first") and offer
   that one instead. Building on a predecessor that is in review is fine when they say so (`run` asks). Never queue
   around the guard; dropping a dependency is their call, said in plain words.
+- **Priority** (`high`, `normal`, `low`) only changes which feature the crew picks next (autopilot planning, auto-start,
+  the queue); higher first, then oldest. A feature's predecessors get its priority, so "X first" also pulls what X
+  needs. It never pauses work already running and never skips the order above. Say what that means for them
+  ("search is high now; households goes first since search needs it").
 - **Deleting a feature** (Ideas to Ready only, it has no code yet): `<plugin>/scripts/space stop researcher-<slug>`
   and `… architect-<slug>` (harmless if not running), then `<plugin>/scripts/board feature rm <slug>`.
   It removes the feature with its spec and plan, no undo, so be sure which feature they mean. If it's queued or

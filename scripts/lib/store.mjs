@@ -7,7 +7,8 @@ export const FEATURE_STATES = ['idea', 'specced', 'researching', 'planning', 'pl
 export const TASK_STATES = ['queued', 'building', 'checking', 'done', 'fixing', 'disputed', 'escalated', 'needs-you'];
 export const PHASES = ['build', 'verify', 'fixing', 'shipped', 'sync'];
 export const LANES = ['quick', 'standard', 'full'];
-export const FEATURE_KEYS = ['title', 'lane', 'state', 'branch', 'pr', 'worktree', 'builder', 'phase', 'round', 'queued_at', 'verify_sha', 'learn', 'auto_merge', 'after', 'epic', 'stacked_on', 'on_hold'];
+export const PRIORITIES = ['high', 'normal', 'low']; // f.priority; none stored = normal
+export const FEATURE_KEYS = ['title', 'lane', 'state', 'branch', 'pr', 'worktree', 'builder', 'phase', 'round', 'queued_at', 'verify_sha', 'learn', 'auto_merge', 'after', 'epic', 'stacked_on', 'on_hold', 'priority'];
 export const TASK_KEYS = ['title', 'state', 'round', 'note', 'agent'];
 const NUMERIC = ['round', 'pr'];
 
@@ -187,6 +188,16 @@ export function depth(b, f, memo = {}) {
   return (memo[f.slug] = open.length ? 1 + Math.max(...open.map((p) => depth(b, p, memo))) : 0);
 }
 
+// Priority (f.priority high|normal|low): the order work is picked in, before age. Effective priority is the highest of
+// the feature's own and that of every open feature that comes after it, so marking X high pulls its predecessors
+// forward too. → 0 high, 1 normal, 2 low. Dependencies still decide whether a feature may start at all.
+export function rank(b, f, memo = {}) {
+  if (f.slug in memo) return memo[f.slug];
+  memo[f.slug] = 1; // cycle guard (checkDeps forbids cycles)
+  const own = f.priority ? PRIORITIES.indexOf(f.priority) : 1;
+  return (memo[f.slug] = Math.min(own, ...successors(b, f.slug).map((o) => rank(b, o, memo))));
+}
+
 // The branch a feature's work is compared against and synced from: its predecessor's while stacked on one that
 // isn't merged yet, else the base branch.
 // Port slots ([ports]): the lowest number ≥ 1 no feature holds. A feature holds its slot from start until it's merged
@@ -217,6 +228,8 @@ export function assign(target, pairs, keys, states) {
     if (k === 'state') checkState(v, states);
     if (k === 'phase' && v && !PHASES.includes(v)) fail(`phase must be one of ${PHASES.join(', ')}`);
     if (k === 'lane' && !LANES.includes(v)) fail(`lane must be one of ${LANES.join(', ')}`);
+    if (k === 'priority' && v && !PRIORITIES.includes(v)) fail(`priority must be one of ${PRIORITIES.join(', ')}`);
+    if (k === 'priority' && v === 'normal') { target.priority = null; continue; }
     target[k] = v === '' ? null : NUMERIC.includes(k) ? Number(v) : v;
     if (k === 'state' && v === 'ready' && 'slug' in target) target.ready_since = new Date().toISOString();
   }

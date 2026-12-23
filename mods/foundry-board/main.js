@@ -49,6 +49,16 @@ function depth(b, f, memo) {
   const open = (f.after || []).map((s) => b.features[s]).filter((p) => p && p.state !== "done");
   return (memo[f.slug] = open.length ? 1 + Math.max(...open.map((p) => depth(b, p, memo))) : 0);
 }
+// Priority (f.priority high|normal|low): the same rule as rank() in scripts/lib/store.mjs, the highest of its own and
+// that of every open feature after it. → 0 high, 1 normal, 2 low.
+const PRIORITY = [["high", "▲ high"], ["normal", "normal"], ["low", "▼ low"]];
+function rank(b, f, memo) {
+  if (f.slug in memo) return memo[f.slug];
+  memo[f.slug] = 1;
+  const own = f.priority ? PRIORITY.findIndex(([p]) => p === f.priority) : 1;
+  const after = Object.values(b.features).filter((o) => (o.after || []).includes(f.slug) && !["done", "dropped"].includes(o.state));
+  return (memo[f.slug] = Math.min(own === -1 ? 1 : own, ...after.map((o) => rank(b, o, memo))));
+}
 // An epic's colour: one of the theme's ANSI colours, by the index the board keeps for it (board.epics, set when the
 // epic is first used: a colour no other epic has); epics not in it get one the same way (epicColors in
 // scripts/lib/store.mjs). epicIndex is refreshed on every reload.
@@ -323,6 +333,23 @@ export default class FoundryBoard extends View {
           .on_click((_e, ecx) => { this.setHold(f, why); ecx.notify(); }))));
   }
 
+  // Priority: high / normal / low; the dispatcher picks higher first (and a feature's predecessors with it).
+  priorityMenu(f, t) {
+    const own = f.priority || "normal";
+    return Popover.new(`prio-${f.slug}`).anchor("top_right").open(Boolean(this.prioPick))
+      .on_open_change((open, cx) => { this.prioPick = open; cx.notify(); })
+      .trigger(this.btnLook(t, "prio", `Priority: ${own}`))
+      .content(v_flex().mt(4).p(4).gap(1).min_w(160).rounded(8).bg(t.popover ?? t.raised).border_1().border_color(t.border).shadow_lg()
+        .child(div().px(8).pt(4).pb(2).text_size(11.5).text_color(t.muted).child("Picked first: high"))
+        .children(PRIORITY.map(([p, label]) => div().id(`prio-${p}`).px(8).py(6).rounded(6).text_size(12.5).text_color(t.foreground)
+          .cursor_pointer().hover((h) => h.bg(t.hover)).child(p === own ? `${label} ✓` : label)
+          .on_click((_e, ecx) => {
+            this.prioPick = false;
+            this.act("Priority", `${this.scripts}/board`, ["feature", "set", f.slug, `priority=${p}`, "--project", this.project]);
+            ecx.notify();
+          }))));
+  }
+
   // Deploy: a menu of the base branch's commits not deployed yet (per target); click one to deploy it. Targets that
   // ask to confirm (the default) take a second click.
   async openDeploy() {
@@ -372,7 +399,7 @@ export default class FoundryBoard extends View {
 
   openPage(ecx, f) {
     this.stopEditing();
-    this.showEvidence = false; this.page = f.slug; this.tab = ["review", "done"].includes(f.state) ? "overview" : ["queued", "building", "needs-you"].includes(f.state) ? "tasks" : "brief"; this.summary = ""; this.spec = ""; this.msg = null; this.confirmMerge = null; this.confirmStart = null; this.confirmDelete = null; this.tryPick = null; this.holdPick = false; this.taskSel = null;
+    this.showEvidence = false; this.page = f.slug; this.tab = ["review", "done"].includes(f.state) ? "overview" : ["queued", "building", "needs-you"].includes(f.state) ? "tasks" : "brief"; this.summary = ""; this.spec = ""; this.msg = null; this.confirmMerge = null; this.confirmStart = null; this.confirmDelete = null; this.tryPick = null; this.holdPick = false; this.prioPick = false; this.taskSel = null;
     this.needReload = true; ecx.notify();
   }
 
@@ -388,6 +415,7 @@ export default class FoundryBoard extends View {
     const bl = PRE.includes(f.state) ? blockers(this.board, f) : { hard: [], soft: null };
     const chain = bl.hard.length ? `⛓ after ${bl.hard.join(", ")}` : bl.soft ? `⛓ after ${bl.soft} (in review: can build on it)` : null;
     const held = f.state === "ready" && f.held && !f.held.startsWith("after ") && !f.on_hold ? f.held : null; // other reasons (shared files)
+    const pr = rank(this.board, f, {}); // effective priority (inherited from what comes after it)
     return h_flex().id(`card-${f.slug}`).flex_none().w_full().min_w(0).items_stretch().rounded(6).bg(t.raised).overflow_hidden()
       .border_1().border_color(f.on_hold ? holdColor(t) : alert ? t.blocked : inReview ? t.idle : t.border).cursor_pointer().hover((s) => s.bg(t.hover))
       .when(Boolean(f.on_hold), (el) => el.border_dashed().opacity(0.7))
@@ -397,6 +425,7 @@ export default class FoundryBoard extends View {
         .child(div().text_size(12.5).text_color(bl.hard.length || f.on_hold ? t.muted : t.foreground).font_semibold().child(`${alert ? "⚠ " : ""}${f.title}`))
         .when(Boolean(f.on_hold), (el) => el.child(div().text_size(11.5).font_semibold().text_color(holdColor(t)).truncate().child(`⏸ On hold · ${f.on_hold}`)))
         .child(h_flex().gap(6).min_w(0)
+          .when(PRE.includes(f.state) && pr !== 1, (el) => el.child(div().flex_none().text_size(11.5).font_semibold().text_color(pr === 0 ? t.blocked : t.dim).child(PRIORITY[pr][1])))
           .when(Boolean(f.epic) && !this.groupByEpic, (el) => el.child(div().flex_none().text_size(11.5).text_color(epicColor(t, f.epic)).child(f.epic)))
           .child(div().flex_1().min_w(0).text_size(11.5).text_color(t.muted).truncate().child(sub || f.slug)))
         .when(inReview && Boolean(merging), (el) => el.child(div().text_size(11.5).text_color(t.working).truncate().child(`⟳ merging · ${merging ? mergeLine(merging) : ""}`)))
@@ -409,15 +438,16 @@ export default class FoundryBoard extends View {
           .child(div().text_size(10.5).text_color(t.dim).child(`${done}/${tasks.length}`)))));
   }
 
-  // A column's features in order. Not started yet: first things first (dependency depth, then oldest); Queued in the
-  // order the dispatcher takes them. In progress and Done: newest on top, Done by when it last moved (its merge).
+  // A column's features in order. Not started yet: first things first (priority, dependency depth, then oldest); Queued in the
+  // order the dispatcher takes them (priority, then queued first). In progress and Done: newest on top, Done by when it last moved (its merge).
   columnList(title, states, features) {
     const list = features.filter((f) => states.includes(f.state));
     const hold = (a, b) => Boolean(a.on_hold) - Boolean(b.on_hold); // on hold: at the bottom of its column
-    if (title === "Queued") return list.sort((a, b) => hold(a, b) || (a.queued_at || "").localeCompare(b.queued_at || ""));
+    const prio = {}, byPrio = (a, b) => rank(this.board, a, prio) - rank(this.board, b, prio);
+    if (title === "Queued") return list.sort((a, b) => hold(a, b) || byPrio(a, b) || (a.queued_at || "").localeCompare(b.queued_at || ""));
     if (states.every((s) => PRE.includes(s))) {
       const memo = {};
-      return list.sort((a, b) => hold(a, b) || depth(this.board, a, memo) - depth(this.board, b, memo) || (a.created || "").localeCompare(b.created || ""));
+      return list.sort((a, b) => hold(a, b) || byPrio(a, b) || depth(this.board, a, memo) - depth(this.board, b, memo) || (a.created || "").localeCompare(b.created || ""));
     }
     const when = (f) => (title === "Done" ? f.notes?.at(-1)?.at : null) || f.created || "";
     return list.sort((a, b) => when(b).localeCompare(when(a)));
@@ -559,6 +589,7 @@ export default class FoundryBoard extends View {
           bl.soft ? `Start on top of ${bl.soft}` : f.held || this.confirmStart === f.slug ? "Start anyway" : "Start", () => this.start(f, Boolean(bl.soft)), true)))
         .when(Boolean(f.on_hold), (e) => e.child(this.btn(t, "resume", "Resume", () => this.setHold(f, ""), true)))
         .when(!f.on_hold && HOLDABLE.includes(f.state), (e) => e.child(this.holdMenu(f, t)))
+        .when(PRE.includes(f.state), (e) => e.child(this.priorityMenu(f, t)))
         .when(!["done", "dropped"].includes(f.state) && !this.editing, (e) => e.child(this.btn(t, "edit", "Edit", () => this.startEditing(f))))
         .when(DELETABLE.includes(f.state) && !f.worktree && !this.editing, (e) => e.child(this.btn(t, "delete",
           this.confirmDelete === f.slug ? "Confirm: delete" : "Delete", (_e, ecx) => this.remove(ecx, f))))

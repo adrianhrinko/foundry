@@ -4,7 +4,8 @@
 //   board feature add <slug> --title T [--lane quick|standard|full] [--state S] [--after a,b] [--epic NAME]
 //   board feature set <slug> key=value...   (title lane state branch pr worktree builder phase round queued_at verify_sha
 //                                            after=a,b (predecessors; empty clears) epic=NAME stacked_on
-//                                            on_hold=REASON (never starts or builds; empty resumes))
+//                                            on_hold=REASON (never starts or builds; empty resumes)
+//                                            priority=high|normal|low (picked first/last; predecessors inherit it))
 //                                            state=queued refuses while predecessors aren't merged: use start
 //   board feature get <slug>
 //   board feature rm <slug>                 delete it and its files; only before it is queued (no code yet)
@@ -30,7 +31,7 @@ import { fail, mainRepo, loadConfig, runMain } from './lib/common.mjs';
 import {
   FEATURE_STATES, TASK_STATES, FEATURE_KEYS, TASK_KEYS, boardFile, projectDir, featureDir, newBoard, newFeature, newTask,
   readBoard, writeBoard, withBoard, feature, task, assign, waves, writePlan, appendInbox, checkPlan,
-  blockers, blockerText, checkDeps, depth, successors, epicColors,
+  blockers, blockerText, checkDeps, depth, successors, epicColors, rank,
 } from './lib/store.mjs';
 import { parseReport, reportProblem, REPORT_FORMATS } from './lib/rules.mjs';
 
@@ -51,7 +52,7 @@ const ICON = { done: '✓', building: '⟳', checking: '⟳', fixing: '↺', rev
 function showFeature(f, b) {
   const tasks = Object.entries(f.tasks);
   const done = tasks.filter(([, t]) => t.state === 'done').length;
-  const head = [f.slug, f.lane, f.state + (f.phase && f.state === 'building' ? `/${f.phase}` : ''), f.builder, tasks.length && `${done}/${tasks.length}`].filter(Boolean);
+  const head = [f.slug, f.priority && f.priority !== 'normal' && `${f.priority} priority`, f.lane, f.state + (f.phase && f.state === 'building' ? `/${f.phase}` : ''), f.builder, tasks.length && `${done}/${tasks.length}`].filter(Boolean);
   const lines = [`${head.join(' · ')}  ${f.title}`];
   const deps = [f.epic && `epic ${f.epic}`, f.after?.length && `after ${f.after.map((s) => `${s} ${ICON[b.features[s]?.state] || '·'}`).join(', ')}`,
     f.stacked_on && `on ${f.stacked_on}`, f.on_hold && `⏸ on hold: ${f.on_hold}`].filter(Boolean);
@@ -62,13 +63,14 @@ function showFeature(f, b) {
   return lines.join('\n');
 }
 
-// Not started yet, in dependency order (then oldest first): what can move now with its next step, and what waits.
+// Not started yet, by priority (rank), then dependency order, then oldest first: what can move now with its next step, and what waits.
 const STEP = { idea: 'spec', specced: 'plan', researching: 'researching', planning: 'planning', planned: 'approve the plan', ready: 'start' };
 function nextText(b) {
-  const memo = {};
+  const memo = {}, prio = {};
   const todo = Object.values(b.features).filter((f) => f.state in STEP)
-    .sort((x, y) => depth(b, x, memo) - depth(b, y, memo) || (x.created || '').localeCompare(y.created || ''));
-  const line = (f, extra) => `  ${f.slug} · ${f.state}${f.epic ? ` · ${f.epic}` : ''} → ${extra}`;
+    .sort((x, y) => rank(b, x, prio) - rank(b, y, prio) || depth(b, x, memo) - depth(b, y, memo) || (x.created || '').localeCompare(y.created || ''));
+  const mark = (f) => ['▲ ', '', '▼ '][rank(b, f, prio)];
+  const line = (f, extra) => `  ${mark(f)}${f.slug} · ${f.state}${f.epic ? ` · ${f.epic}` : ''} → ${extra}`;
   const now = [], waits = [];
   for (const f of todo) {
     const bl = blockers(b, f);

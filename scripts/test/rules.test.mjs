@@ -568,3 +568,30 @@ test('failover: restored → idle agents on the fallback stop, busy ones switch 
   assert.equal(switchBack(b, 'builder-a', [], fallback)[0].do, 'stop');
   assert.deepEqual(switchBack(b, 'builder-a', [], ctx()), [], 'failover off: never');
 });
+
+test('priority: the queue starts high before older normal, low last', () => {
+  const b = board(['a', ['T1']], ['b', ['T1']], ['c', ['T1']]);
+  b.features.a.priority = 'low'; b.features.c.priority = 'high';
+  assert.deepEqual(kinds(reconcile(b, ctx({ maxParallel: 2 }))), ['builder-c:build:c', 'builder-b:build:b']);
+  assert.equal(b.features.a.state, 'queued');
+});
+
+test('priority: auto-start queues a high Ready feature before an older one', () => {
+  const b = board(['old', ['T1']], ['hot', ['T1']]);
+  Object.assign(b.features.old, { state: 'ready', ready_since: '2026-12-02T09:00:00Z', tasks: { T1: newTask('t', 'queued', { files: ['a'] }) } });
+  Object.assign(b.features.hot, { state: 'ready', ready_since: '2026-12-02T09:05:00Z', priority: 'high', tasks: { T1: newTask('t', 'queued', { files: ['b'] }) } });
+  assert.deepEqual(kinds(reconcile(b, ctx({ autoStart: true, maxParallel: 1 }))), ['builder-hot:build:hot']);
+  assert.equal(b.features.old.state, 'queued');
+});
+
+test('priority: autopilot plans high first; a predecessor inherits its successor\'s priority', () => {
+  const b = prepBoard('a', 'b', 'c'); // oldest first: a, b, c
+  b.features.c.priority = 'high'; b.features.c.after = ['b'];
+  assert.deepEqual(prepJobs(reconcile(b, auto({ maxParallel: 1 }))), ['architect-b:plan'], 'b goes first: high c needs it');
+});
+
+test('priority: dependencies still win over priority', () => {
+  const b = board(['pre', ['T1']], ['hot', ['T1']]);
+  b.features.pre.state = 'specced'; b.features.hot.after = ['pre']; b.features.hot.priority = 'high';
+  assert.deepEqual(kinds(reconcile(b, ctx())), [], 'hot waits for pre');
+});

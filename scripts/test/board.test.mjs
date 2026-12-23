@@ -227,3 +227,18 @@ test('archive: a done feature keeps its tasks and jobs in archive.json, not boar
   assert.equal(run('feature', 'set', 'arch', 'state=idea').code, 0);
   assert.equal(read().features.arch.tasks.T1.round, 2);
 });
+
+test('priority: set, validated, normal clears; next lists high (and what it needs) first', () => {
+  assert.equal(run('feature', 'add', 'p-base', '--title', 'Base').code, 0);
+  assert.equal(run('feature', 'add', 'p-old', '--title', 'Old').code, 0);
+  assert.equal(run('feature', 'add', 'p-hot', '--title', 'Hot', '--after', 'p-base').code, 0);
+  assert.match(run('feature', 'set', 'p-hot', 'priority=urgent').err, /priority must be one of high, normal, low/);
+  assert.equal(run('feature', 'set', 'p-hot', 'priority=high').code, 0);
+  assert.equal(read().features['p-hot'].priority, 'high');
+  assert.match(run('show').out, /p-hot · high priority/);
+  const next = run('next').out;
+  assert.match(next, /▲ p-base · idea/);
+  assert.ok(next.indexOf('p-base') < next.indexOf('p-old'), 'p-base inherits p-hot\'s priority');
+  assert.equal(run('feature', 'set', 'p-hot', 'priority=normal').code, 0);
+  assert.equal(read().features['p-hot'].priority, null);
+});

@@ -18,7 +18,7 @@
 //   plan → (needs-research → research → back to specced) → planned → critic → approve, or critic → revise → critic → approve.
 //   Reports for prep come to the inbox only for features the dispatcher picked (f.prep set); others go to the lead.
 import { mergeDecision } from './policy.mjs';
-import { overlapsInProgress, overlapText, blockers, blockerText, freeSlot } from './store.mjs';
+import { overlapsInProgress, overlapText, blockers, blockerText, freeSlot, rank } from './store.mjs';
 
 const ACTIVE = ['building', 'review'];
 const ERROR_MS = 5 * 60_000; // an agent in error this long with a job in flight is restarted
@@ -394,11 +394,14 @@ export function reconcile(b, ctx) {
     else if (!why && f.held?.startsWith('after ')) f.held = null;
   }
 
-  // Autopilot: approved specs (specced, not on hold) go to the architect without the lead, oldest first; as many
+  // Work is picked by priority first (rank: high, normal, low; a predecessor gets its successors' priority), then age.
+  const prio = {}, byPrio = (x, y) => rank(b, x, prio) - rank(b, y, prio);
+
+  // Autopilot: approved specs (specced, not on hold) go to the architect without the lead, by priority then oldest; as many
   // prepare at once as builders may run.
   if (ctx.autopilot) {
     let prepping = live.filter((x) => x.prep && ['planning', 'researching'].includes(x.state)).length;
-    for (const f of live.filter((x) => x.state === 'specced' && !x.on_hold).sort((x, y) => (x.created || '').localeCompare(y.created || ''))) {
+    for (const f of live.filter((x) => x.state === 'specced' && !x.on_hold).sort((x, y) => byPrio(x, y) || (x.created || '').localeCompare(y.created || ''))) {
       if (prepping >= ctx.maxParallel) break;
       prepping += 1;
       Object.assign(f, { state: 'planning', prep: 'plan', autopilot: true, critics: 0 });
@@ -407,10 +410,10 @@ export function reconcile(b, ctx) {
     }
   }
 
-  // Auto-start ([run] auto_start, or autopilot): Ready features (not on hold) queue themselves in the order they became ready, unless they share
+  // Auto-start ([run] auto_start, or autopilot): Ready features (not on hold) queue themselves by priority, then in the order they became ready, unless they share
   // files with work in progress; then they wait (f.held says why) and you can start them anyway.
   if (ctx.autoStart || ctx.autopilot) {
-    for (const f of live.filter((x) => x.state === 'ready' && !x.on_hold && Object.keys(x.tasks).length).sort((x, y) => (x.ready_since || x.created || '').localeCompare(y.ready_since || y.created || ''))) {
+    for (const f of live.filter((x) => x.state === 'ready' && !x.on_hold && Object.keys(x.tasks).length).sort((x, y) => byPrio(x, y) || (x.ready_since || x.created || '').localeCompare(y.ready_since || y.created || ''))) {
       if (waitsFor(f)) continue;
       const ov = overlapsInProgress(b, f);
       if (ov.length) {
@@ -423,9 +426,9 @@ export function reconcile(b, ctx) {
     }
   }
 
-  // Start queued features, oldest first, while fewer than maxParallel are in progress; ones on hold (f.on_hold) wait.
+  // Start queued features, by priority then oldest, while fewer than maxParallel are in progress; ones on hold (f.on_hold) wait.
   // Each gets its own builder (builder-<slug>) in its own Herdr space; it stays until the feature is merged.
-  for (const f of live.filter((x) => x.state === 'queued' && !x.on_hold).sort((x, y) => (x.queued_at || '').localeCompare(y.queued_at || ''))) {
+  for (const f of live.filter((x) => x.state === 'queued' && !x.on_hold).sort((x, y) => byPrio(x, y) || (x.queued_at || '').localeCompare(y.queued_at || ''))) {
     if (running >= ctx.maxParallel) break;
     if (waitsFor(f)) continue;
     running += 1;
