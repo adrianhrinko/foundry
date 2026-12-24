@@ -10,22 +10,23 @@ import { props, readTextFile, writeTextFile, watchFolder, exec, run, theme, home
 const TASK_STATE = { done: ["✓", "✓ done"], building: ["⟳", "⟳ building"], checking: ["…", "… checking"], fixing: ["↺", "↺ fixing"],
   queued: ["○", "queued"], escalated: ["⚠", "⚠ with the architect"], disputed: ["⚠", "⚠ disputed"] };
 
-// A third entry `true`: the column shows only while a feature is in it (work going on right now).
+// A column shows only while a feature is in it.
 const COLUMNS = [
   ["Ideas", ["idea"]],
-  ["Specifying", ["specifying"], true],
-  ["Specced", ["specced"]],
-  ["Planning", ["researching", "planning", "planned"], true],
-  ["Ready", ["ready"], true], // waits for you to start it (no auto-start, or held)
+  ["Specifying", ["specifying"]],
+  ["To plan", ["specced"]], // spec approved, waits for research/planning
+  ["Researching", ["researching"]],
+  ["Planning", ["planning"]],
+  ["Approve plan", ["planned"]], // plan written, waits for your OK
+  ["Ready", ["ready"]], // waits for you to start it (no auto-start, or held)
   ["Queued", ["queued"]], // started, waits for a free builder
-  ["Building", ["building", "needs-you"], true],
+  ["Building", ["building", "needs-you"]],
   ["In review", ["review"]],
   ["Done", ["done"]],
 ];
 // States a feature can be deleted in (no code yet); the same list as scripts/board's.
-// Columns share the width equally while it lasts; when it gets tight, empty ones give theirs up first (down to a
-// sliver), and a column with cards keeps at least CARD_COL_W.
-const CARD_COL_W = 150, EMPTY_COL_W = 36;
+// Columns share the width equally while it lasts; each keeps at least CARD_COL_W.
+const CARD_COL_W = 150;
 const DELETABLE = ["idea", "specifying", "specced", "researching", "planning", "planned", "ready"];
 // Dependencies (f.after, f.epic): the same rules as blockers()/depth() in scripts/lib/store.mjs.
 const PRE = ["idea", "specifying", "specced", "researching", "planning", "planned", "ready", "queued"]; // not started yet
@@ -493,20 +494,18 @@ export default class FoundryBoard extends View {
 
   shownColumns() {
     const fs = Object.values(this.board.features);
-    return COLUMNS.filter(([, states, dynamic]) => !dynamic || fs.some((f) => states.includes(f.state)));
+    return COLUMNS.filter(([, states]) => fs.some((f) => states.includes(f.state)));
   }
 
-  // Emptiness is per board (not per swimlane), so the lanes' columns line up.
-  colWidth(el, states) {
-    const empty = !Object.values(this.board.features).some((f) => states.includes(f.state));
-    return el.flex_1().min_w(empty ? EMPTY_COL_W : CARD_COL_W);
+  colWidth(el) {
+    return el.flex_1().min_w(CARD_COL_W);
   }
 
   boardView(t) {
     const all = Object.values(this.board.features);
     const columns = this.shownColumns().map(([title, states]) => {
       const list = this.columnList(title, states, all);
-      return this.colWidth(v_flex(), states).h_full().gap(6).p(6).rounded(8).bg(t.chrome).id(`col-${title}`).overflow_y_scroll()
+      return this.colWidth(v_flex()).h_full().gap(6).p(6).rounded(8).bg(t.chrome).id(`col-${title}`).overflow_y_scroll()
         .child(h_flex().gap(6).pb(2).min_w(0).child(div().min_w(0).truncate().text_size(11.5).font_semibold().text_color(t.muted).child(title.toUpperCase()))
           .child(div().text_size(11.5).text_color(t.dim).child(String(list.length))))
         .children(list.map((f) => this.card(f, t)));
@@ -523,14 +522,14 @@ export default class FoundryBoard extends View {
     const lanes = [...names.map((n) => [n, all.filter((f) => f.epic === n)]), [null, all.filter((f) => !f.epic)]]
       .filter(([, fs]) => fs.length).sort(([, a], [, b]) => open(b) - open(a));
     const head = h_flex().gap(4).px(6).children(this.shownColumns().map(([title, states]) =>
-      this.colWidth(div(), states).truncate().px(6).text_size(11.5).font_semibold().text_color(t.muted).child(title.toUpperCase())));
+      this.colWidth(div()).truncate().px(6).text_size(11.5).font_semibold().text_color(t.muted).child(title.toUpperCase())));
     const lane = ([name, fs]) => v_flex().gap(4).px(6)
       .child(h_flex().gap(8).items_center().px(4).pt(6)
         .child(div().w(10).h(10).rounded(5).bg(name ? epicColor(t, name) : t.dim))
         .child(div().text_size(13).font_semibold().text_color(name ? t.foreground : t.muted).child(name ?? "No epic"))
         .child(div().text_size(11.5).text_color(t.dim).child(`${fs.filter((f) => f.state === "done").length}/${fs.length} done`)))
       .child(h_flex().items_start().gap(4).children(this.shownColumns().map(([title, states]) =>
-        this.colWidth(v_flex(), states).min_h(40).gap(6).p(6).rounded(8).bg(t.chrome)
+        this.colWidth(v_flex()).min_h(40).gap(6).p(6).rounded(8).bg(t.chrome)
           .children(this.columnList(title, states, fs).map((f) => this.card(f, t))))));
     return v_flex().id("lanes").flex_1().min_h(0).overflow_y_scroll().gap(10).pt(10).pb(16).child(head).children(lanes.map(lane));
   }
