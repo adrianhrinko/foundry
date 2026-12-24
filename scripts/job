@@ -173,6 +173,9 @@ runMain(() => {
     if (!['auto', 'basic', 'deep'].includes(want)) fail(`.foundry.toml: review.depth must be auto, basic or deep (got ${want})`);
     const depth = want === 'auto' ? (f.lane === 'quick' ? 'basic' : 'deep') : want;
     L.push(`depth: ${depth}`, budget);
+    // Without this a reviewer re-raised a finding the human had already settled, round after round.
+    L.push(`decisions: "decisions" in ${BOARD} feature get ${slug} (settled by the human, the architect or the lead).`,
+      'A finding one of them already settles is fyi, never critical/required: name the decision, don\'t ask for it again.');
     if (depth === 'deep') {
       const refs = path.join(S, '..', 'references', 'review');
       L.push('references (read one only when the diff touches its area):', ...['security', 'performance', 'architecture'].map((r) => `- ${path.join(refs, `${r}.md`)}`));

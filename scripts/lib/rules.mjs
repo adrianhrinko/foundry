@@ -7,6 +7,7 @@
 // Actions: {do:'start', slug, agent} (worktree + own Herdr space + builder with its build job) · {do:'job', agent, role, kind, slug, args}
 //          {do:'check', slug, task} · {do:'verify', slug} · {do:'summary', slug} · {do:'automerge', slug} · {do:'restart', agent, slug}
 //          {do:'cleanup', slug, agent} · {do:'stop', agent} · {do:'notify', text} · {do:'log', text}
+//          {do:'send', agent, slug, text} (one line typed into a running agent's session, e.g. a reminder to report)
 //          {do:'approve', slug} (autopilot: write the plan, mark it Ready)
 // Vendor failover ([vendors] failover; ctx.isOut(vendor), ctx.onFallback(agent), ctx.crewAgents, ctx.paused):
 //   limit <agent> <vendor> <until|-> <kind> [handoff file]   the agent's vendor is out of credits → restart it on the
@@ -214,6 +215,15 @@ export function applyEvent(b, ev, ctx) {
 
   switch (ev.kind) {
     case 'done': {
+      // A task fix reported as `done <slug> fix` mid-build (seen from Codex): its fixing tasks get checked, and the
+      // build goes on. Without this, the feature jumped to review with tasks still unbuilt.
+      if (ev.task === 'fix' && f.phase === 'build' && f.state === 'building') {
+        const fixing = Object.entries(f.tasks).filter(([, t]) => t.state === 'fixing');
+        for (const [id, t] of fixing) { t.state = 'checking'; t.sha = ev.sha; actions.push({ do: 'check', slug: f.slug, task: id }); }
+        if (!Object.values(f.tasks).some((x) => ['building', 'fixing', 'queued'].includes(x.state))) fl.builder = null;
+        actions.push({ do: 'log', text: `${f.slug}: "done fix" during the build: ${fixing.length ? `checking ${fixing.map(([id]) => id).join(', ')}` : 'no task was fixing'}; the build goes on` });
+        break;
+      }
       if (ev.task === 'fix' || ev.task === 'sync') {
         // Features built on top of this one's branch pick up its new commits.
         for (const o of Object.values(b.features)) if (o.stacked_on === f.slug && ACTIVE.includes(o.state) && o.builder) o.needs_sync = true;
@@ -516,9 +526,11 @@ export function reconcile(b, ctx) {
     if (!since) continue;
     const fl = inflight(f);
     const tasks = Object.entries(f.tasks);
-    const left = tasks.filter(([, t]) => t.state === 'building').map(([id]) => id);
+    // fixing counts too: a builder that went on with later tasks after a failed check and never came back to it
+    const left = tasks.filter(([, t]) => ['building', 'fixing'].includes(t.state)).map(([id]) => id);
+    const failed = tasks.filter(([, t]) => t.state === 'fixing').map(([id]) => id);
     if (!left.length || fl.architect || (f.escalate || []).length
-      || tasks.some(([, t]) => ['checking', 'fixing', 'escalated', 'disputed'].includes(t.state))) continue;
+      || tasks.some(([, t]) => ['checking', 'escalated', 'disputed'].includes(t.state))) continue;
     const key = left.join(',');
     // A second stop asks you only after 10 min idle: a builder waiting on its background subagents looks idle too.
     if (now - Date.parse(since) < (f.resumed === key ? 600_000 : 10_000)) continue;
@@ -526,12 +538,35 @@ export function reconcile(b, ctx) {
     if (f.resumed === key) { needsYou(f, `${f.builder} stopped twice with ${key} unfinished`, actions); f.stopped = true; continue; }
     f.resumed = key; fl.builder = 'build';
     actions.push({ do: 'log', text: `${f.slug}: ${f.builder} stopped with ${key} unfinished; sending them again` });
-    actions.push({ do: 'job', agent: f.builder, role: 'builder', kind: 'build', slug: f.slug, args: ['--tasks', key, '--note', `Continue the build: ${key} are not done yet.`] });
+    actions.push({ do: 'job', agent: f.builder, role: 'builder', kind: 'build', slug: f.slug, args: ['--tasks', key, '--note', `Continue the build: ${key} are not done yet.${failed.length ? ` ${failed.join(', ')} failed their check: fix them first (runs/<task>/check.log) and report each done again.` : ''}`] });
+  }
+
+  // An agent that ended its turn with a job in flight and no report since that job was sent (seen with Codex after
+  // a failover: "I'm reporting the existing commit", then no report; or "not submitted because the check still
+  // fails"): reminded once after a minute; ending that job silently again (idle 10 min, as background subagents
+  // look idle too) → you. f.jobs comes from the dispatcher.
+  for (const [agent, since] of Object.entries(b.idle || {})) {
+    const work = inFlight(b, agent);
+    const f = work && b.features[work.slug];
+    const job = f && (f.jobs || []).findLast((j) => j.agent === agent);
+    // idle from before this job was sent (it reported its last one, then got a new job) isn't ending this job
+    if (!job || job.done || f.state === 'needs-you' || Date.parse(since) < Date.parse(job.sent)) continue;
+    b.nudged ||= {};
+    const key = `${f.slug}:${job.kind}:${job.sent}`;
+    if (now - Date.parse(since) < (b.nudged[agent] === key ? 600_000 : 60_000)) continue;
+    delete b.idle[agent];
+    if (b.nudged[agent] === key) { needsYou(f, `${agent} ended its ${job.kind} job twice without a report`, actions); continue; }
+    b.nudged[agent] = key;
+    actions.push({ do: 'log', text: `${agent} ended its ${job.kind} job of ${f.slug} without a report; reminding it` });
+    actions.push({ do: 'send', agent, slug: f.slug, text: `You ended your turn without the report your ${job.kind} job asks for (${f.slug}). Report now, as the job file says: its done line if the work is finished (also when it was already committed earlier), or "blocked ${f.slug} [<task>]: <why>" if you can't finish it (a check that still fails, a conflict with a decision, a question). Still working in the background? Carry on and report when done.` });
   }
 
   // Watchdog ([dispatch] stall_minutes, 0 = off): a building feature with no report for that long while none of its
   // agents is working is flagged (note + notify), then again after 2×, 4×, … that long while nothing moves. From the
   // second flag on it also shows on its card and in the Needs-you strip (f.attention). Any report for it starts over.
+  // "Working" only counts for agents still in the crew: a stopped agent never sends its idle event, and its stale
+  // flag kept the watchdog quiet for 4 h.
+  if (ctx.crewAgents) for (const a of Object.keys(b.worked || {})) if (!ctx.crewAgents.includes(a)) delete b.worked[a];
   const stallMs = (ctx.stallMinutes ?? 45) * 60_000;
   if (stallMs > 0) {
     for (const f of live.filter((x) => x.state === 'building')) {

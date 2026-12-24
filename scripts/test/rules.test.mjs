@@ -604,3 +604,70 @@ test('priority: dependencies still win over priority', () => {
   b.features.pre.state = 'specced'; b.features.hot.after = ['pre']; b.features.hot.priority = 'high';
   assert.deepEqual(kinds(reconcile(b, ctx())), [], 'hot waits for pre');
 });
+
+test('"done <slug> fix" mid-build checks the fixing tasks and keeps building (no jump to review)', () => {
+  const b = board(['a', ['T1', 'T2', 'T3']]);
+  reconcile(b, ctx());
+  ev(b, 'done a T1 x'); ev(b, 'checked a T1 fail /l');
+  const acts = ev(b, 'done a fix y');
+  assert.deepEqual(acts.filter((x) => x.do === 'check').map((x) => x.task), ['T1']);
+  assert.equal(b.features.a.phase, 'build');
+  assert.equal(b.features.a.tasks.T1.state, 'checking');
+  assert.ok(b.features.a.inflight.builder, 'T2 and T3 are still to build');
+  assert.deepEqual(kinds(reconcile(b, ctx())), [], 'no review or verify yet');
+});
+
+test('agent ended its job without a report → reminded once, ended silently again (10 min) → you; a report closes it', () => {
+  const b = board(['a', ['T1']]);
+  reconcile(b, ctx());
+  const t0 = Date.parse('2026-12-24T15:52:00Z');
+  const at = (s) => ctx({ now: t0 + s * 1000 });
+  ev(b, 'done a T1 x', at(0)); ev(b, 'checked a T1 pass /l', at(1));
+  reconcile(b, at(1)); // → review job for reviewer-a
+  const f = b.features.a;
+  f.jobs = [{ agent: 'reviewer-a', kind: 'review', sent: new Date(t0 + 1000).toISOString(), done: null }];
+  ev(b, 'agent reviewer-a working', at(2)); ev(b, 'agent reviewer-a idle', at(15));
+  assert.deepEqual(reconcile(b, at(30)).filter((x) => x.do === 'send'), [], 'waits a minute: a report may be on its way');
+  const sends = reconcile(b, at(80)).filter((x) => x.do === 'send');
+  assert.equal(sends.length, 1);
+  assert.equal(sends[0].agent, 'reviewer-a');
+  assert.match(sends[0].text, /without the report your review job asks for/);
+  assert.deepEqual(reconcile(b, at(200)).filter((x) => x.do === 'send'), [], 'once');
+  ev(b, 'agent reviewer-a working', at(210)); ev(b, 'agent reviewer-a idle', at(220));
+  reconcile(b, at(300));
+  assert.equal(f.state, 'building', 'a second stop waits 10 min');
+  reconcile(b, at(830));
+  assert.equal(f.state, 'needs-you');
+  assert.match(f.attention, /ended its review job twice without a report/);
+  const ok = board(['o', ['T1']]);
+  reconcile(ok, ctx());
+  ok.features.o.jobs = [{ agent: 'builder-o', kind: 'build', sent: new Date(t0).toISOString(), done: new Date(t0 + 5000).toISOString() }];
+  ev(ok, 'agent builder-o working', at(0)); ev(ok, 'agent builder-o idle', at(5));
+  assert.deepEqual(reconcile(ok, at(120)).filter((x) => x.do === 'send'), [], 'it reported since its last job');
+  ok.features.o.jobs.push({ agent: 'builder-o', kind: 'fix', sent: new Date(t0 + 300_000).toISOString(), done: null });
+  assert.deepEqual(reconcile(ok, at(301)).filter((x) => x.do === 'send'), [], 'idle from before a new job was sent is not ending it');
+});
+
+test('watchdog: a "working" flag of an agent no longer in the crew does not keep it quiet', () => {
+  const b = board(['a', ['T1']]);
+  const t0 = Date.parse('2026-12-24T15:52:00Z'), min = 60_000;
+  reconcile(b, ctx({ now: t0, stallMinutes: 45 }));
+  b.worked = { 'architect-a': true }; // stopped while working: its idle event never came
+  const notes = (acts) => acts.filter((x) => x.do === 'notify').map((x) => x.text);
+  assert.deepEqual(notes(reconcile(b, ctx({ now: t0 + 50 * min, stallMinutes: 45 }))), [], 'without the crew list: as before');
+  assert.equal(notes(reconcile(b, ctx({ now: t0 + 50 * min, stallMinutes: 45, crewAgents: ['builder-a'] }))).length, 1);
+  assert.equal(b.worked['architect-a'], undefined);
+});
+
+test('builder stopped with a task still fixing (went on after a failed check) → sent again with the fix first', () => {
+  const b = board(['a', ['T1', 'T2']]);
+  reconcile(b, ctx());
+  const at = (s) => ctx({ now: Date.parse('2026-12-24T13:00:00Z') + s * 1000 });
+  ev(b, 'agent builder-a working', at(0));
+  ev(b, 'done a T1 x', at(1)); ev(b, 'checked a T1 fail /l', at(2));
+  ev(b, 'done a T2 y', at(3)); ev(b, 'checked a T2 pass /l', at(4));
+  ev(b, 'agent builder-a idle', at(5));
+  const job = reconcile(b, at(20)).find((x) => x.do === 'job');
+  assert.deepEqual(job.args.slice(0, 2), ['--tasks', 'T1']);
+  assert.match(job.args[3], /T1 failed their check: fix them first/);
+});

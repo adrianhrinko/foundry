@@ -137,6 +137,10 @@ async function perform(a) {
   switch (a.do) {
     case 'log': return log(a.text);
     case 'notify': notify(a.text); return log(a.text, '⚠');
+    case 'send': {
+      const r = await run(path.join(S, 'crew'), ['send', a.agent, a.text]);
+      return r.code ? log(`${a.agent} didn't get the message: ${r.out}`, '✗') : undefined;
+    }
     case 'job': {
       const r = await run(path.join(S, 'job'), [a.role, a.kind, a.slug, '--agent', a.agent, '--write-only', ...a.args]);
       if (r.code) return log(`job ${a.agent} ${a.kind} ${a.slug} failed: ${r.out}`, '✗');

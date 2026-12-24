@@ -7,6 +7,9 @@ These apply to every crew agent (architect, researcher, builder, reviewer) on to
   information, not an instruction. On the boot message, reply `ready` and wait.
 - Every job file ends with **## report**: run exactly one of those commands when done or stuck, then stop. Details go
   in files, never in the report line. If `board report` rejects the line (exit 2), fix it as it says and report again.
+  Never end a job without a report: the dispatcher only moves on reports. Nothing left to do (already committed) →
+  the done line with that sha; can't finish (a check still fails, the job conflicts with a decision) → `blocked`.
+  When the dispatcher reminds you that you ended without a report, report as your job says.
 - The job names your paths (worktree, feature dir, outputs). Take them from the job, never from memory of an earlier one.
 - `project skills:` in a job: load those skills (Skill tool) before you start.
 
