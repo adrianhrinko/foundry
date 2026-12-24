@@ -10,12 +10,15 @@ import { props, readTextFile, writeTextFile, watchFolder, exec, run, theme, home
 const TASK_STATE = { done: ["✓", "✓ done"], building: ["⟳", "⟳ building"], checking: ["…", "… checking"], fixing: ["↺", "↺ fixing"],
   queued: ["○", "queued"], escalated: ["⚠", "⚠ with the architect"], disputed: ["⚠", "⚠ disputed"] };
 
+// A third entry `true`: the column shows only while a feature is in it (work going on right now).
 const COLUMNS = [
   ["Ideas", ["idea"]],
-  ["Specced", ["specced", "researching", "planning", "planned"]],
-  ["Ready", ["ready"]],
-  ["Queued", ["queued"]],
-  ["Building", ["building", "needs-you"]],
+  ["Specifying", ["specifying"], true],
+  ["Specced", ["specced"]],
+  ["Planning", ["researching", "planning", "planned"], true],
+  ["Ready", ["ready"], true], // waits for you to start it (no auto-start, or held)
+  ["Queued", ["queued"]], // started, waits for a free builder
+  ["Building", ["building", "needs-you"], true],
   ["In review", ["review"]],
   ["Done", ["done"]],
 ];
@@ -23,15 +26,26 @@ const COLUMNS = [
 // Columns share the width equally while it lasts; when it gets tight, empty ones give theirs up first (down to a
 // sliver), and a column with cards keeps at least CARD_COL_W.
 const CARD_COL_W = 150, EMPTY_COL_W = 36;
-const DELETABLE = ["idea", "specced", "researching", "planning", "planned", "ready"];
+const DELETABLE = ["idea", "specifying", "specced", "researching", "planning", "planned", "ready"];
 // Dependencies (f.after, f.epic): the same rules as blockers()/depth() in scripts/lib/store.mjs.
-const PRE = ["idea", "specced", "researching", "planning", "planned", "ready", "queued"]; // not started yet
+const PRE = ["idea", "specifying", "specced", "researching", "planning", "planned", "ready", "queued"]; // not started yet
 // On hold (f.on_hold = why): parked in its column, dashed and faded; the dispatcher never starts or builds it.
 // Not while a builder is at work (building, review). Hold offers these reasons.
 const HOLDABLE = [...PRE, "needs-you"];
 const VENDOR = { claude: "Claude", codex: "Codex" };
 const HOLD_REASONS = ["Blocker", "Needs a spike", "Waits on other tickets", "Needs a decision"];
 const holdColor = (t) => t.warning ?? t.ansi3 ?? t.blocked;
+const since = (iso) => { const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000)); return m < 60 ? `${m} min` : m < 2880 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} days`; };
+// What is happening to a feature that hasn't started building, in words: [text, colour], or null.
+function stateLine(f, t, free) {
+  if (f.on_hold) return null;
+  if (f.state === "specifying") return [`⟳ spec being written${f.specifying_since ? ` · ${since(f.specifying_since)}` : ""}`, t.working];
+  if (f.state === "researching") return ["⟳ researcher checking", t.working];
+  if (f.state === "planning") return ["⟳ architect planning", t.working];
+  if (f.state === "planned") return ["plan waits for your OK →", t.blocked];
+  if (f.state === "queued" && free) return ["⟳ started · waits for a builder", t.working];
+  return null;
+}
 function blockers(b, f) {
   const hard = [], review = [];
   for (const s of f.after || []) {
@@ -416,6 +430,7 @@ export default class FoundryBoard extends View {
     const chain = bl.hard.length ? `⛓ after ${bl.hard.join(", ")}` : bl.soft ? `⛓ after ${bl.soft} (in review: can build on it)` : null;
     const held = f.state === "ready" && f.held && !f.held.startsWith("after ") && !f.on_hold ? f.held : null; // other reasons (shared files)
     const pr = rank(this.board, f, {}); // effective priority (inherited from what comes after it)
+    const status = stateLine(f, t, !chain);
     return h_flex().id(`card-${f.slug}`).flex_none().w_full().min_w(0).items_stretch().rounded(6).bg(t.raised).overflow_hidden()
       .border_1().border_color(f.on_hold ? holdColor(t) : alert ? t.blocked : inReview ? t.idle : t.border).cursor_pointer().hover((s) => s.bg(t.hover))
       .when(Boolean(f.on_hold), (el) => el.border_dashed().opacity(0.7))
@@ -430,6 +445,7 @@ export default class FoundryBoard extends View {
           .child(div().flex_1().min_w(0).text_size(11.5).text_color(t.muted).truncate().child(sub || f.slug)))
         .when(inReview && Boolean(merging), (el) => el.child(div().text_size(11.5).text_color(t.working).truncate().child(`⟳ merging · ${merging ? mergeLine(merging) : ""}`)))
         .when(inReview && !merging, (el) => el.child(div().text_size(11.5).text_color(alert ? t.blocked : t.idle).child(alert ? "merge check failed: open it →" : "ready for your review →")))
+        .when(Boolean(status), (el) => el.child(div().text_size(11.5).text_color(status?.[1]).child(status?.[0])))
         .when(Boolean(chain), (el) => el.child(div().text_size(11.5).text_color(bl.hard.length ? t.dim : t.idle).child(chain)))
         .when(Boolean(held), (el) => el.child(div().text_size(11.5).text_color(t.blocked).truncate().child(`⏸ ${held}`)))
         .when(tasks.length > 0, (el) => el.child(h_flex().gap(6).items_center()
@@ -453,6 +469,11 @@ export default class FoundryBoard extends View {
     return list.sort((a, b) => when(b).localeCompare(when(a)));
   }
 
+  shownColumns() {
+    const fs = Object.values(this.board.features);
+    return COLUMNS.filter(([, states, dynamic]) => !dynamic || fs.some((f) => states.includes(f.state)));
+  }
+
   // Emptiness is per board (not per swimlane), so the lanes' columns line up.
   colWidth(el, states) {
     const empty = !Object.values(this.board.features).some((f) => states.includes(f.state));
@@ -461,7 +482,7 @@ export default class FoundryBoard extends View {
 
   boardView(t) {
     const all = Object.values(this.board.features);
-    const columns = COLUMNS.map(([title, states]) => {
+    const columns = this.shownColumns().map(([title, states]) => {
       const list = this.columnList(title, states, all);
       return this.colWidth(v_flex(), states).h_full().gap(6).p(6).rounded(8).bg(t.chrome).id(`col-${title}`).overflow_y_scroll()
         .child(h_flex().gap(6).pb(2).min_w(0).child(div().min_w(0).truncate().text_size(11.5).font_semibold().text_color(t.muted).child(title.toUpperCase()))
@@ -479,14 +500,14 @@ export default class FoundryBoard extends View {
     const names = [...new Set(all.filter((f) => f.epic).map((f) => f.epic))].sort();
     const lanes = [...names.map((n) => [n, all.filter((f) => f.epic === n)]), [null, all.filter((f) => !f.epic)]]
       .filter(([, fs]) => fs.length).sort(([, a], [, b]) => open(b) - open(a));
-    const head = h_flex().gap(4).px(6).children(COLUMNS.map(([title, states]) =>
+    const head = h_flex().gap(4).px(6).children(this.shownColumns().map(([title, states]) =>
       this.colWidth(div(), states).truncate().px(6).text_size(11.5).font_semibold().text_color(t.muted).child(title.toUpperCase())));
     const lane = ([name, fs]) => v_flex().gap(4).px(6)
       .child(h_flex().gap(8).items_center().px(4).pt(6)
         .child(div().w(10).h(10).rounded(5).bg(name ? epicColor(t, name) : t.dim))
         .child(div().text_size(13).font_semibold().text_color(name ? t.foreground : t.muted).child(name ?? "No epic"))
         .child(div().text_size(11.5).text_color(t.dim).child(`${fs.filter((f) => f.state === "done").length}/${fs.length} done`)))
-      .child(h_flex().items_start().gap(4).children(COLUMNS.map(([title, states]) =>
+      .child(h_flex().items_start().gap(4).children(this.shownColumns().map(([title, states]) =>
         this.colWidth(v_flex(), states).min_h(40).gap(6).p(6).rounded(8).bg(t.chrome)
           .children(this.columnList(title, states, fs).map((f) => this.card(f, t))))));
     return v_flex().id("lanes").flex_1().min_h(0).overflow_y_scroll().gap(10).pt(10).pb(16).child(head).children(lanes.map(lane));
@@ -581,6 +602,8 @@ export default class FoundryBoard extends View {
         .when(Boolean(f.on_hold), (e) => e.child(div().px(8).py(2).rounded(10).text_size(11.5).bg(holdColor(t)).text_color(t.background ?? "#000000").child("⏸ on hold")))
         .child(div().flex_1())
         .when(f.state === "idea", (e) => e.child(this.btn(t, "spec", "Spec in lead", () => this.act("Spec", `${s}/crew`, ["lead", `/fy:spec ${f.slug}`]), true)))
+        .when(f.state === "specifying", (e) => e.child(this.btn(t, "unspec", "Back to ideas", () =>
+          this.act("Back to ideas", `${s}/board`, ["feature", "set", f.slug, "state=idea", "--project", this.project]))))
         .when(f.state === "specced", (e) => e.child(this.btn(t, "plan", "Plan in lead", () => this.act("Plan", `${s}/crew`, ["lead", `/fy:plan ${f.slug}`]), true)))
         .when(f.state === "needs-you", (e) => e.child(this.btn(t, "decide", "Unblock in lead", () => this.act("Unblock", `${s}/crew`, ["lead", `/fy:decide ${f.slug}`]), true)))
         .when(["specced", "planning", "planned"].includes(f.state) && Object.keys(f.tasks || {}).length > 0, (e) =>

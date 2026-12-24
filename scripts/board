@@ -45,7 +45,7 @@ function parse(argv) {
 }
 
 // Before it is queued: no worktree, branch or builder yet, so nothing but the board entry and its files to lose.
-const DELETABLE = ['idea', 'specced', 'researching', 'planning', 'planned', 'ready'];
+const DELETABLE = ['idea', 'specifying', 'specced', 'researching', 'planning', 'planned', 'ready'];
 
 const ICON = { done: '✓', building: '⟳', checking: '⟳', fixing: '↺', review: '⧗', 'needs-you': '⚠', disputed: '⚠', escalated: '⚠' };
 
@@ -64,7 +64,7 @@ function showFeature(f, b) {
 }
 
 // Not started yet, by priority (rank), then dependency order, then oldest first: what can move now with its next step, and what waits.
-const STEP = { idea: 'spec', specced: 'plan', researching: 'researching', planning: 'planning', planned: 'approve the plan', ready: 'start' };
+const STEP = { idea: 'spec', specifying: 'finish the spec', specced: 'plan', researching: 'researching', planning: 'planning', planned: 'approve the plan', ready: 'start' };
 function nextText(b) {
   const memo = {}, prio = {};
   const todo = Object.values(b.features).filter((f) => f.state in STEP)

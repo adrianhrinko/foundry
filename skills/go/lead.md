@@ -34,6 +34,8 @@ On y: `$F/board feature add <slug> --title "<title>" --lane quick --state ready`
 `$F/board task add <slug> T1 --title "<title>" --contract '{"criteria":[..],"files":[..],"acceptance":[..],"wiring":[..],"frozen":[..]}'`.
 
 ## Spec interview
+- If the feature is an `idea`, first `$F/board feature set <slug> state=specifying` (the board shows it as being specified).
+  If the interview stops without an approved spec, set it back: `state=idea`.
 - Scope first: if the idea holds several capabilities that could ship and be tested separately, propose a split
   before anything else: a numbered list (slug, one line each, build order) and ask. On yes, add the others as ideas
   (`$F/board feature add` + `$F/board note`, as /fy:new does) and continue with the first.

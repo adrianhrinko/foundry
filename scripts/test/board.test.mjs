@@ -242,3 +242,15 @@ test('priority: set, validated, normal clears; next lists high (and what it need
   assert.equal(run('feature', 'set', 'p-hot', 'priority=normal').code, 0);
   assert.equal(read().features['p-hot'].priority, null);
 });
+
+test('specifying: an idea being specified records since when, can go back to idea or on to specced', () => {
+  run('init');
+  assert.equal(run('feature', 'add', 'spec-me', '--title', 'Spec me').code, 0);
+  assert.equal(run('feature', 'set', 'spec-me', 'state=specifying').code, 0);
+  assert.ok(read().features['spec-me'].specifying_since);
+  assert.match(run('next').out, /spec-me · specifying → finish the spec/);
+  assert.equal(run('feature', 'set', 'spec-me', 'state=idea').code, 0);
+  assert.equal(run('feature', 'set', 'spec-me', 'state=specifying').code, 0);
+  assert.equal(run('feature', 'set', 'spec-me', 'state=specced').code, 0);
+  assert.equal(read().features['spec-me'].state, 'specced');
+});

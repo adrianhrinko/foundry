@@ -87,7 +87,7 @@ runMain(async () => {
     spawnSync(cmd, [...rest, ...files], { stdio: 'inherit' });
     try {
       console.log(apply(project, slug) ?? `${slug}: spec saved`);
-      if (!['idea', 'specced', 'planning', 'planned', 'ready', 'queued'].includes(f.state)) console.log('The crew picks this up with its next job or check.');
+      if (!['idea', 'specifying', 'specced', 'planning', 'planned', 'ready', 'queued'].includes(f.state)) console.log('The crew picks this up with its next job or check.');
       break;
     } catch (e) {
       if (!(e instanceof FoundryError)) throw e;
