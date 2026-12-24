@@ -259,6 +259,7 @@ export default class FoundryBoard extends View {
         await cx.sleep(200);
         if (this.page && i % 10 === 0) this.needReload = true; // the page's files (spec, summary) aren't watched
         if (i % 5 === 0 && Object.keys(this.merging).length) this.dirty = true; // a running merge's clock
+        if (this.copied && Date.now() - this.copied.at > 1500) { this.copied = null; this.dirty = true; }
         if (this.needReload) { this.needReload = false; await this.reload(cx); }
         else if (this.dirty) { this.dirty = false; cx.notify(); }
       }
@@ -411,6 +412,25 @@ export default class FoundryBoard extends View {
             .when(Boolean(cur.live), (e2) => e2.child(row({ sha: cur.live.sha, subject: "Redeploy what is live" }, "live"))))));
   }
 
+  // A feature's slug: a click copies it (and doesn't open the card underneath).
+  slugEl(t, f, where) {
+    const copied = this.copied?.slug === f.slug;
+    return div().id(`copy-${where}-${f.slug}`).min_w(0).truncate().cursor_pointer().text_color(copied ? t.idle : t.dim).hover((h) => h.text_color(t.foreground))
+      .on_click((_e, ecx) => { ecx.stop_propagation(); ecx.write_to_clipboard(f.slug); this.copied = { slug: f.slug, at: Date.now() }; ecx.notify(); })
+      .child(copied ? "✓ copied" : f.slug);
+  }
+
+  // Another feature, by slug: a click opens its page.
+  featureLink(t, slug, label = slug) {
+    const o = this.board.features[slug];
+    return div().id(`link-${slug}`).when(Boolean(o), (e) => e.cursor_pointer().underline().hover((h) => h.text_color(t.foreground))
+      .on_click((_e, ecx) => { ecx.stop_propagation(); this.openPage(ecx, o); })).child(label);
+  }
+
+  links(t, slugs, label) {
+    return slugs.flatMap((x, i) => [...(i ? [div().child(",")] : []), this.featureLink(t, x, label ? label(x) : x)]);
+  }
+
   openPage(ecx, f) {
     this.stopEditing();
     this.showEvidence = false; this.page = f.slug; this.tab = ["review", "done"].includes(f.state) ? "overview" : ["queued", "building", "needs-you"].includes(f.state) ? "tasks" : "brief"; this.summary = ""; this.spec = ""; this.msg = null; this.confirmMerge = null; this.confirmStart = null; this.confirmDelete = null; this.tryPick = null; this.holdPick = false; this.prioPick = false; this.taskSel = null;
@@ -442,7 +462,9 @@ export default class FoundryBoard extends View {
         .child(h_flex().gap(6).min_w(0)
           .when(PRE.includes(f.state) && pr !== 1, (el) => el.child(div().flex_none().text_size(11.5).font_semibold().text_color(pr === 0 ? t.blocked : t.dim).child(PRIORITY[pr][1])))
           .when(Boolean(f.epic) && !this.groupByEpic, (el) => el.child(div().flex_none().text_size(11.5).text_color(epicColor(t, f.epic)).child(f.epic)))
-          .child(div().flex_1().min_w(0).text_size(11.5).text_color(t.muted).truncate().child(sub || f.slug)))
+          .child(h_flex().flex_1().min_w(0).gap(6).text_size(11.5)
+            .child(this.slugEl(t, f, "card"))
+            .when(Boolean(sub), (el) => el.child(div().min_w(0).truncate().text_color(t.muted).child(sub)))))
         .when(inReview && Boolean(merging), (el) => el.child(div().text_size(11.5).text_color(t.working).truncate().child(`⟳ merging · ${merging ? mergeLine(merging) : ""}`)))
         .when(inReview && !merging, (el) => el.child(div().text_size(11.5).text_color(alert ? t.blocked : t.idle).child(alert ? "merge check failed: open it →" : "ready for your review →")))
         .when(Boolean(status), (el) => el.child(div().text_size(11.5).text_color(status?.[1]).child(status?.[0])))
@@ -587,7 +609,7 @@ export default class FoundryBoard extends View {
     const s = this.scripts;
     const bl = PRE.includes(f.state) ? blockers(this.board, f) : { hard: [], soft: null };
     const mark = (st) => (st === "done" ? "✓" : st ?? "unknown");
-    const after = (f.after || []).map((x) => `${x} ${mark(this.board.features[x]?.state)}`);
+    const after = f.after || [];
     const unblocks = Object.values(this.board.features).filter((o) => (o.after || []).includes(f.slug) && !["done", "dropped"].includes(o.state)).map((o) => o.slug);
     const agent = f.builder && this.crew[f.builder]?.terminal;
     const tab = (id, label) => div().id(`tab-${id}`).px(12).py(6).text_size(13)
@@ -633,14 +655,16 @@ export default class FoundryBoard extends View {
         .when(Boolean(f.worktree), (e) => e.child(this.btn(t, "editor", "Editor", () => this.act("Editor", `${s}/review`, [f.slug, "--editor"]))))
         .when(Boolean(agent), (e) => e.child(this.btn(t, "focus", "Builder", () => run("agent.focus", { terminal: agent })))))
       .child(h_flex().px(14).pt(4).gap(8).flex_wrap().text_size(12).text_color(t.muted)
-        .child(`${f.slug} · ${f.lane}${f.branch ? ` · ${f.branch}` : ""}`)
+        .child(this.slugEl(t, f, "page"))
+        .child(`${f.lane}${f.branch ? ` · ${f.branch}` : ""}`)
         .when(Boolean(f.on_hold), (e) => e.child(div().text_color(holdColor(t)).child(`⏸ on hold: ${f.on_hold}`)))
         .when(Boolean(f.attention), (e) => e.child(div().text_color(t.blocked).child(`⚠ ${f.attention}`)))
         .when(Boolean(f.epic), (e) => e.child(div().text_color(epicColor(t, f.epic)).child(`● ${f.epic}`)))
-        .when(after.length > 0, (e) => e.child(div().text_color(bl.hard.length ? t.blocked : t.muted)
-          .child(`⛓ after ${after.join(", ")}${bl.hard.length && PRE.includes(f.state) ? ": starts once merged" : ""}`)))
-        .when(Boolean(f.stacked_on), (e) => e.child(div().child(`on top of ${f.stacked_on}`)))
-        .when(unblocks.length > 0, (e) => e.child(div().child(`unblocks ${unblocks.join(", ")}`)))
+        .when(after.length > 0, (e) => e.child(h_flex().gap(4).flex_wrap().text_color(bl.hard.length ? t.blocked : t.muted)
+          .child("⛓ after").children(this.links(t, after, (x) => `${x} ${mark(this.board.features[x]?.state)}`))
+          .when(bl.hard.length > 0 && PRE.includes(f.state), (e2) => e2.child(": starts once merged"))))
+        .when(Boolean(f.stacked_on), (e) => e.child(h_flex().gap(4).child("on top of").child(this.featureLink(t, f.stacked_on))))
+        .when(unblocks.length > 0, (e) => e.child(h_flex().gap(4).flex_wrap().child("unblocks").children(this.links(t, unblocks))))
         .when(f.state === "ready" && !f.on_hold && Boolean(f.held) && !f.held.startsWith("after "), (e) => e.child(div().text_color(t.blocked).child(`⏸ ${f.held}`)))
         .when(Boolean(this.msg), (e) => e.child(div().text_color(t.foreground).child(this.msg))))
       .child(h_flex().px(8).pt(6)
